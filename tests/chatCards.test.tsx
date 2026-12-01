@@ -22,6 +22,31 @@ function mountWith(events: ChatEvent[], props: Partial<React.ComponentProps<type
 
 afterEach(() => cleanup());
 
+it.each([
+  ["[Plano](file:///home/dev/projeto/docs/Plano%20de%20ação.md:12)", "/home/dev/projeto/docs/Plano de ação.md"],
+  ["[Plano](docs/plano.md#L12)", "docs/plano.md"],
+  ["[`Plano.md`](file:///C:/Projetos/Golfinho/Plano.md#L12)", "C:/Projetos/Golfinho/Plano.md"],
+])("abre o arquivo citado pelo Antigravity no preview: %s", async (markdown, path) => {
+  mountWith([{ type: "assistant", blocks: [{ kind: "text", text: markdown }] }], { provider: "antigravity" });
+  const request = vi.mocked(window.golfinho.request);
+  const original = request.getMockImplementation()!;
+  request.mockImplementation((input) => input.action === "readTree" ? Promise.resolve("# Conteúdo do plano") : original(input));
+
+  fireEvent.click(await screen.findByRole("link", { name: /Plano/ }));
+  expect(request).toHaveBeenCalledWith({ action: "readTree", taskId: "t", path });
+  expect(await screen.findByRole("heading", { name: "Conteúdo do plano" })).toBeTruthy();
+});
+
+it("preserva links web e impede protocolos e hosts de arquivo externos no preview", async () => {
+  mountWith([{ type: "assistant", blocks: [{ kind: "text", text:
+    "[Site](https://example.com/README.md) [Esquema](javascript:alert%281%29) [Remoto](file://servidor/docs/README.md)",
+  }] }], { provider: "antigravity" });
+  expect((await screen.findByRole("link", { name: "Site" })).getAttribute("href")).toBe("https://example.com/README.md");
+  expect(screen.getByText("Esquema").getAttribute("href")).toBe("");
+  expect(screen.getByText("Remoto").getAttribute("href")).toBe("");
+  expect(window.golfinho.request).not.toHaveBeenCalledWith(expect.objectContaining({ action: "readTree" }));
+});
+
 it("mostra o diff do Edit e o resultado dentro do cartão da ferramenta", async () => {
   const { container } = mountWith([
     {

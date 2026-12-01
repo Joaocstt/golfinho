@@ -1,5 +1,5 @@
 import React, { createContext, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform, type ExtraProps, type UrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Brain, ChevronDown, ChevronUp, CornerDownLeft, Lock, Play, Plus, Search, Square, X } from "lucide-react";
 import type { ChatBlock, ChatCommandOption, ChatEvent, ChatHistoryItem, ChatEffort, ChatModelOption, ChatPermissionMode, ChatSearchHit, Provider, Request } from "../shared/contracts";
@@ -7,7 +7,7 @@ import { currentContext } from "../shared/chatContext";
 import { CommandMenu, ModelMenu, PermissionMenu, matchCommands } from "./ChatMenus";
 import { QuestionCard } from "./ChatQuestions";
 import { AgentIcon } from "./agentIcons";
-import { absolutePathIn, asFilePath } from "./filePaths";
+import { absolutePathIn, asFilePath, markdownFilePath } from "./filePaths";
 import { FilePreview } from "./FilePreview";
 import { findShortcutLabel, isFindShortcut } from "./shortcuts";
 export interface ChatPaneProps {
@@ -189,7 +189,7 @@ function CodeBlock({ children, ...props }: React.HTMLAttributes<HTMLPreElement> 
   );
 }
 // Arquivos citados nas respostas abrem um preview; o contexto evita passar a função bloco a bloco.
-const OpenFile = createContext<(path: string) => void>(() => undefined);
+const OpenFile = createContext<((path: string) => void) | null>(null);
 function FileLink({ path, children }: { path: string; children: React.ReactNode }) {
   const open = React.useContext(OpenFile);
   return (
@@ -202,12 +202,12 @@ function FileLink({ path, children }: { path: string; children: React.ReactNode 
         // Dentro do <summary> de um resultado, o clique não deve abrir/fechar o bloco.
         e.preventDefault();
         e.stopPropagation();
-        open(path);
+        open?.(path);
       }}
       onKeyDown={(e) => {
         if (e.key !== "Enter" && e.key !== " ") return;
         e.preventDefault();
-        open(path);
+        open?.(path);
       }}
     >
       {children}
@@ -216,14 +216,28 @@ function FileLink({ path, children }: { path: string; children: React.ReactNode 
 }
 // Código inline que é só um caminho de arquivo vira link; o resto fica como está.
 function InlineCode({ children, className, ...props }: React.HTMLAttributes<HTMLElement> & { children?: React.ReactNode }) {
+  const open = React.useContext(OpenFile);
   const text = typeof children === "string" ? children : null;
   const path = text && !className ? asFilePath(text) : null;
-  if (path) return <FileLink path={path}>{children}</FileLink>;
+  if (open && path) return <FileLink path={path}>{children}</FileLink>;
   return (
     <code className={className} {...props}>
       {children}
     </code>
   );
+}
+const chatUrlTransform: UrlTransform = (url, key, node) =>
+  key === "href" && node.tagName === "a" && markdownFilePath(url) ? url : defaultUrlTransform(url);
+
+function MarkdownLink({ href, children, node: _node, ...props }: React.ComponentPropsWithoutRef<"a"> & ExtraProps) {
+  const open = React.useContext(OpenFile);
+  const path = href && markdownFilePath(href);
+  const label = <OpenFile.Provider value={null}>{children}</OpenFile.Provider>;
+  if (!path || !open) return <a href={href} {...props}>{label}</a>;
+  return <a href="#" {...props} className="chat-file-link" title={`Abrir ${path}`} onClick={(event) => {
+    event.preventDefault();
+    open(path);
+  }}>{label}</a>;
 }
 // Linha de resultado de ferramenta com o caminho absoluto clicável.
 function ResultLine({ line }: { line: string }) {
@@ -337,7 +351,8 @@ function Thinking({ text, live }: { text: string; live?: boolean }) {
 function Markdown({ text }: { text: string }) {
   return (
     <div className="chat-text">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ pre: CodeBlock, code: InlineCode }}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={chatUrlTransform}
+        components={{ a: MarkdownLink, pre: CodeBlock, code: InlineCode }}>
         {text}
       </ReactMarkdown>
     </div>
