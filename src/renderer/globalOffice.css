@@ -1,0 +1,185 @@
+.global-office-shell {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.global-office-tabs {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 8px 16px 0;
+}
+.global-office {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 14px 16px 16px;
+  gap: 14px;
+}
+.global-office-heading,
+.global-office-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.global-office-heading {
+  justify-content: space-between;
+}
+.global-office h1,
+.global-office h2,
+.global-office h3,
+.global-office p {
+  margin: 0;
+}
+.global-office h1 { font-size: 21px; }
+.global-office h2 { font-size: 15px; }
+.global-office-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #58c9ad;
+  font-size: 12px;
+  padding-inline: 6px;
+}
+.global-office-play .office-side { overflow: auto; }
+.global-office-stage { aspect-ratio: 16 / 10; background: #07090d; }
+.global-office-stage .global-office-scene { position: absolute; inset: 0; min-height: 0; }
+.global-office-stage .global-office-scene__canvas { height: 100%; aspect-ratio: auto; }
+.global-office-play.fullscreen .global-office-stage { aspect-ratio: auto; }
+.office3d-name.global-office-name-selected { color: #6affdd; }
+.global-office-room-error {
+  position: absolute;
+  z-index: 3;
+  top: 8px;
+  left: 8px;
+  right: 8px;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #321517ed;
+  color: #ffc1bb;
+}
+.global-office-entrance form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.global-office-roster,
+.global-office-entrance form {
+  border: 1px solid var(--line, #333942);
+  border-radius: 10px;
+  padding: 12px;
+}
+.global-office-invite {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+.global-office-invite label { display: grid; gap: 6px; width: 100%; }
+.global-office-entrance {
+  display: grid;
+  gap: 12px;
+  max-width: 455px;
+  margin: 32px auto;
+  width: 100%;
+}
+.global-office-entrance h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.global-office label {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+}
+.global-office label input:not([type=checkbox]),
+.global-office label select {
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+}
+.global-office-play .global-office-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.global-office-check input { margin: 0; }
+.global-office-muted { color: var(--muted, #a0a5b0); font-size: 13px; }
+.global-office-error { color: #f39c99; }
+.global-office-roster h2 { margin-bottom: 8px; }
+.global-office-roster h2 span {
+  margin-left: 4px;
+  color: var(--muted, #a0a5b0);
+  font-size: 12px;
+}
+.global-office-member {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+  min-height: 31px;
+  padding: 5px 7px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+}
+.global-office-member:hover,
+.global-office-member[aria-pressed=true] {
+  border-color: var(--line, #333942);
+  background: var(--panel-2, #242834);
+}
+.global-office-member svg { flex: none; }
+.global-office-member strong,
+.global-office-member span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.global-office-member span {
+  margin-left: auto;
+  color: var(--muted, #a0a5b0);
+  font-size: 12px;
+}
+.global-office-transcript,
+.global-office-files {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.global-office-transcript pre,
+.global-office-files pre {
+  margin: 0;
+  max-width: 100%;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--panel-2, #242834);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.global-office-file-path { display: flex; gap: 8px; align-items: center; }
+.global-office-file-path code { overflow-wrap: anywhere; }
+.office-side .global-office-side-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+.global-office-tutorial { width: min(470px, 92vw); }
+.global-office-tutorial-step {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding: 22px;
+}
+.global-office-tutorial-step svg { color: #58c9ad; }
+.global-office-tutorial-step p { line-height: 1.55; }

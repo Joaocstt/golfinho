@@ -320,6 +320,7 @@ const NATIVE_SPEED: Partial<Record<ClipKey, number>> = { walk: 1.35, jog: 3.1, s
 
 export class Character {
   readonly root = new THREE.Group();
+  ready: Promise<void>;
   private model: THREE.Object3D | null = null;
   private mixer: THREE.AnimationMixer | null = null;
   private actions = new Map<ClipKey, THREE.AnimationAction>();
@@ -331,6 +332,7 @@ export class Character {
   private gesture: EmoteKind | null = null;
   private gestureStart = 0;
   private boneMap = new Map<string, THREE.Bone>();
+  private modelResources = new Set<{ dispose(): void }>();
   private clock = 0;
   private token = 0;
   /** Materiais de LED dos acessórios (animados em update). */
@@ -338,10 +340,11 @@ export class Character {
   private sparks: { geo: THREE.BufferGeometry; base: Float32Array; k: number } | null = null;
 
   /** Materiais dos acessórios pelo nome (LED, tela, véu, estampas, cor escolhida). */
-  private styleAccessory(mesh: THREE.Mesh, look: Look) {
-    mesh.castShadow = AVATAR_OPTIONS.castShadow;
+  private styleAccessory(mesh: THREE.Mesh, look: Look, resources: Set<{ dispose(): void }>) {
+    mesh.castShadow = this.castShadow ?? AVATAR_OPTIONS.castShadow;
     mesh.frustumCulled = false;
-    const mats = (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).map((m) => {
+    const originals = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const mats = originals.map((m) => {
       const mat = m as THREE.MeshStandardMaterial;
       if (/^LED/i.test(mat.name)) {
         const led = new THREE.MeshBasicMaterial({ color: look.led, toneMapped: false });
@@ -386,13 +389,14 @@ export class Character {
       }
       return mat;
     });
+    mats.forEach((material, index) => { if (material !== originals[index]) resources.add(material); });
     mesh.material = Array.isArray(mesh.material) ? mats : mats[0];
   }
   look: Look;
 
-  constructor(look: Look) {
+  constructor(look: Look, private readonly castShadow?: boolean) {
     this.look = look;
-    void this.build(look);
+    this.ready = this.build(look).catch(() => undefined);
   }
 
   /** Troca o visual (recarrega as peças; as animações continuam). */
@@ -405,7 +409,11 @@ export class Character {
       if (look.ledMode === "fixo") for (const m of this.leds) m.color.set(look.led);
       return;
     }
-    void this.build(look);
+    this.ready = this.build(look).catch(() => undefined);
+  }
+
+  bonePosition(name: string, target: THREE.Vector3) {
+    return this.boneMap.get(name)?.getWorldPosition(target);
   }
 
   /** Emote rápido (dança, aceno) por alguns segundos. */
@@ -552,11 +560,13 @@ export class Character {
     const model = cloneSkinned(body.scene);
     model.rotation.y = Math.PI; // os modelos olham para +Z; no escritório, frente é -Z
     const bones = new Map<string, THREE.Bone>();
+    const resources = new Set<{ dispose(): void }>();
     model.traverse((o) => {
       if ((o as THREE.Bone).isBone) bones.set(o.name, o as THREE.Bone);
       const mesh = o as THREE.SkinnedMesh;
+      if (mesh.isSkinnedMesh) resources.add(mesh.skeleton);
       if (mesh.isMesh) {
-        mesh.castShadow = AVATAR_OPTIONS.castShadow;
+        mesh.castShadow = this.castShadow ?? AVATAR_OPTIONS.castShadow;
         mesh.frustumCulled = false; // a caixa da malha não acompanha a animação
         const mat = mesh.material as THREE.MeshStandardMaterial;
         if (/Superhero/i.test(mat.name)) mesh.material = clothesMaterial(mat, look);
@@ -566,6 +576,7 @@ export class Character {
           c.color = new THREE.Color(look.hairColor).multiplyScalar(1.6);
           mesh.material = c;
         }
+        if (mesh.material !== mat) resources.add(mesh.material as THREE.Material);
       }
     });
 
@@ -583,7 +594,8 @@ export class Character {
           const mat = (mesh.material as THREE.MeshStandardMaterial).clone();
           mat.color = new THREE.Color(look.hairColor).multiplyScalar(1.6);
           mesh.material = mat;
-          mesh.castShadow = AVATAR_OPTIONS.castShadow;
+          resources.add(mat);
+          mesh.castShadow = this.castShadow ?? AVATAR_OPTIONS.castShadow;
           mesh.frustumCulled = false;
         });
         model.add(scene);
@@ -597,10 +609,12 @@ export class Character {
       for (const m of meshes) {
         const mapped = m.skeleton.bones.map((b) => bones.get(b.name) ?? b);
         m.bind(new THREE.Skeleton(mapped, m.skeleton.boneInverses), m.bindMatrix);
+        resources.add(m.skeleton);
         const mat = (m.material as THREE.MeshStandardMaterial).clone();
         mat.color = new THREE.Color(look.hairColor).multiplyScalar(1.6);
         m.material = mat;
-        m.castShadow = AVATAR_OPTIONS.castShadow;
+        resources.add(mat);
+        m.castShadow = this.castShadow ?? AVATAR_OPTIONS.castShadow;
         m.frustumCulled = false;
         model.add(m);
       }
@@ -614,15 +628,17 @@ export class Character {
       for (const m of meshes) {
         const mapped = m.skeleton.bones.map((b) => bones.get(b.name) ?? b);
         m.bind(new THREE.Skeleton(mapped, m.skeleton.boneInverses), m.bindMatrix);
+        resources.add(m.skeleton);
         const tint = (mat: THREE.MeshStandardMaterial) => {
           const c = mat.clone();
+          resources.add(c);
           if (/^Jacket/i.test(c.name)) c.color = new THREE.Color(look.outfitColor);
           else if (/^Rib/i.test(c.name)) c.color = new THREE.Color(look.outfitColor).multiplyScalar(0.62);
           else if (/^Logo/i.test(c.name)) { c.transparent = false; c.alphaTest = 0.5; }
           return c;
         };
         m.material = Array.isArray(m.material) ? m.material.map((x) => tint(x as THREE.MeshStandardMaterial)) : tint(m.material as THREE.MeshStandardMaterial);
-        m.castShadow = AVATAR_OPTIONS.castShadow;
+        m.castShadow = this.castShadow ?? AVATAR_OPTIONS.castShadow;
         m.frustumCulled = false;
         model.add(m);
       }
@@ -646,7 +662,8 @@ export class Character {
         for (const m of meshes) {
           const mapped = m.skeleton.bones.map((b) => bones.get(b.name) ?? b);
           m.bind(new THREE.Skeleton(mapped, m.skeleton.boneInverses), m.bindMatrix);
-          this.styleAccessory(m, look);
+          resources.add(m.skeleton);
+          this.styleAccessory(m, look, resources);
           const k = m.morphTargetDictionary?.over;
           if (k !== undefined && m.morphTargetInfluences) m.morphTargetInfluences[k] = over;
           model.add(m);
@@ -654,7 +671,7 @@ export class Character {
         continue;
       }
       const acc = part.scene.clone(true);
-      acc.traverse((o) => { if ((o as THREE.Mesh).isMesh) this.styleAccessory(o as THREE.Mesh, look); });
+      acc.traverse((o) => { if ((o as THREE.Mesh).isMesh) this.styleAccessory(o as THREE.Mesh, look, resources); });
       model.add(acc);
       const head = bones.get("Head");
       if (head) {
@@ -681,6 +698,8 @@ export class Character {
         blending: THREE.AdditiveBlending, toneMapped: false,
       });
       const pts = new THREE.Points(geo, mat);
+      resources.add(geo);
+      resources.add(mat);
       pts.frustumCulled = false;
       model.add(pts);
       if (spine) {
@@ -694,8 +713,8 @@ export class Character {
     this.boneMap = bones;
     // Troca o modelo mantendo a animação que estava tocando.
     const keep = this.current;
-    if (this.model) this.root.remove(this.model);
-    this.mixer?.stopAllAction();
+    this.disposeModel();
+    this.modelResources = resources;
     this.model = model;
     this.root.add(model);
     this.mixer = new THREE.AnimationMixer(model);
@@ -781,8 +800,21 @@ export class Character {
 
   dispose() {
     this.token++;
+    this.disposeModel();
+    this.boneMap.clear();
+  }
+
+  private disposeModel() {
     this.mixer?.stopAllAction();
-    this.root.clear();
+    if (this.model) {
+      this.mixer?.uncacheRoot(this.model);
+      this.model.removeFromParent();
+    }
+    this.model = null;
+    this.mixer = null;
+    this.actions.clear();
+    for (const resource of this.modelResources) resource.dispose();
+    this.modelResources.clear();
   }
 }
 

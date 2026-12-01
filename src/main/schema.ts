@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { globalOfficeActionSchema } from "../shared/globalOffice";
 const id = z.uuid();
 const provider = z.enum(["codex", "claude", "antigravity"]);
 // Caminho dentro da árvore da tarefa, relativo à raiz.
@@ -99,6 +100,7 @@ export const requestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("chatImportImages"), paths: z.array(z.string().min(1).max(4096)).min(1).max(8) }).strict(),
   z.object({ action: z.literal("writeClipboard"), text: z.string().max(2*1024*1024).refine(text => Buffer.byteLength(text,"utf8") <= 2*1024*1024, "Seleção excede 2 MiB.") }).strict(),
   z.object({ action: z.literal("snapshot") }).strict(),
+  z.object({ action: z.literal("globalOffice"), input: globalOfficeActionSchema }).strict(),
   z.object({ action: z.literal("officeState"), projectId: id }).strict(),
   z.object({ action: z.literal("officeRead"), projectId: id }).strict(),
   z

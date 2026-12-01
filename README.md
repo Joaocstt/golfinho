@@ -23,6 +23,7 @@ usando suas pastas próprias.
 - [Fluxo de uma tarefa](#fluxo-de-uma-tarefa)
 - [Funcionalidades](#funcionalidades)
 - [Terminal e chat](#terminal-e-chat)
+- [Escritório Global](#escritório-global)
 - [Memória do projeto](#memória-do-projeto)
 - [Agentes suportados](#agentes-suportados)
 - [Segurança e limites](#segurança-e-limites)
@@ -278,6 +279,34 @@ atual e permite continuar a conversa depois.
 Terminal e Chat têm sessões separadas e não compartilham o histórico da conversa.
 Os dois acessam a mesma pasta de trabalho da tarefa. Evite executar os dois
 agentes ao mesmo tempo sobre os mesmos arquivos.
+
+## Escritório Global
+
+No **Escritório → Global**, qualquer pessoa pode criar uma sala privada e gerar convites de uso único. Cada sala usa a planta e os móveis do Golfinho Call e tem 16 lugares. Cada membro personaliza sua mesa, cadeira e personagem. O modo **Local** abre o escritório de agentes por projeto.
+
+**Testar no mesmo computador**, com Node 24.14 ou superior e as dependências instaladas:
+
+1. Em um terminal, inicie o servidor.
+
+   ```bash
+   npm run office:server
+   ```
+
+2. Em outro terminal, rode `npm run build` e `npm start`. Abra **Escritório → Global**, mantenha o endereço `ws://127.0.0.1:8787` e clique em **Criar sala**. Informe seu nome e o da sala, clique em **Criar e entrar**. O tutorial mostra as mesas, o monitor e a leitura de arquivos e termina com **Gerar primeiro convite**.
+3. Em um terceiro terminal, abra uma segunda instância do Golfinho com outro perfil.
+
+   ```bash
+   GOLFINHO_DATA_DIR="$(mktemp -d)" npm start
+   ```
+
+   No PowerShell, use `$env:GOLFINHO_DATA_DIR = Join-Path $env:TEMP ([guid]::NewGuid().ToString())` antes de `npm start`.
+
+4. Na segunda instância, escolha **Usar convite** e informe o código e seu nome. Na primeira, selecione uma **Conversa na tela da IA**, abra a aba Chat da tarefa e envie uma mensagem. Na segunda, clique na mesa da primeira pessoa para acompanhar a resposta. Para testar a leitura, marque **Liberar arquivos** na primeira instância e abra **Arquivos** no monitor da segunda.
+
+As salas que você criou ou visitou por convite aparecem em **Suas salas** no perfil usado para entrar. O servidor guarda salas, perfis e convites em `global-office.sqlite`. `GOLFINHO_OFFICE_DB` define outro caminho para o banco e `GOLFINHO_OFFICE_PORT` define a porta. Em outros computadores, disponibilize o servidor com um proxy WebSocket com TLS e use o endereço `wss://` no Golfinho.
+
+**Avatares para estudo.** Em cada instalação de teste, defina `GOLFINHO_CALL_ASSETS` com o caminho absoluto de `app/public` no checkout do Golfinho Call antes de abrir o app. A aparência escolhida é sincronizada e cada instalação carrega seus modelos locais. O avatar clássico é exibido quando os modelos de estudo não estão disponíveis.
+
 
 ## Memória do projeto
 

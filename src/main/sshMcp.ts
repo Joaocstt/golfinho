@@ -216,7 +216,7 @@ export class SshMcp implements SshMcpLink {
             "Nenhum servidor SSH está liberado para IA. Peça ao usuário para liberar o servidor desejado na aba SSH do Golfinho.",
           );
         }
-        const secrets = new Set(this.store.secretIds());
+        const secrets = new Set(this.store.sshSecretIds());
         const lines = list.map((c) => {
           const auth = c.identityFile
             ? "chave privada"

@@ -22,6 +22,7 @@ import { readQuota } from "./quota";
 import { buildHandoff, clip, withHandoff } from "./handoff";
 import { prepareMemory, taskDigest, titleFrom, type MemoryLink } from "./memory";
 import type { Office } from "./office";
+import type { GlobalOffice } from "./globalOffice";
 import { absolutePath, copyEntry, createEntry, deleteEntry, importEntries, moveEntry } from "./files";
 import type {
   Request,
@@ -77,6 +78,10 @@ export class Service {
     },
   ) {}
   private office: Office | null = null;
+  private globalOffice?: GlobalOffice;
+  useGlobalOffice(office: GlobalOffice) {
+    this.globalOffice = office;
+  }
   // Lixeira e gerenciador de arquivos do sistema, para o menu da árvore. Sem eles (testes),
   // excluir pede confirmação para apagar de vez e revelar avisa que não está disponível.
   private desktop: { trash?(path: string): Promise<void>; reveal?(path: string): void } = {};
@@ -317,6 +322,9 @@ export class Service {
         if (!this.clipboard) throw new Error("Clipboard indisponível neste ambiente.");
         if (Buffer.byteLength(r.text,"utf8") > 2*1024*1024) throw new Error("Seleção excede 2 MiB."); await this.clipboard.write(r.text); return null;
       }
+      case "globalOffice":
+        if (!this.globalOffice) throw new Error("O Escritório Global não está disponível.");
+        return this.globalOffice.request(r.input);
       case "officeState":
         return this.officeOrThrow().state(r.projectId);
       case "officeRead":
@@ -349,7 +357,7 @@ export class Service {
           tasks: this.store.tasks().map(task => ({ ...task, terminalReady: this.coordinator.ready(task.id) })),
           settings: this.store.settings(),
           agents: agentInfo(this.store.settings()),
-          sshPasswords: this.store.secretIds(),
+          sshPasswords: this.store.sshSecretIds(),
         };
       }
       case "addProject": {
@@ -675,7 +683,7 @@ export class Service {
       case "settings": {
         // Perfil removido leva a senha guardada junto.
         const kept = new Set(r.settings.ssh.map((c) => c.id));
-        for (const id of this.store.secretIds()) if (!kept.has(id)) this.store.deleteSecret(id);
+        for (const id of this.store.sshSecretIds()) if (!kept.has(id)) this.store.deleteSecret(id);
         this.store.saveSettings(r.settings);
         this.changed();
         this.coordinator.pump();

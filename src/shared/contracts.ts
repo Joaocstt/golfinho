@@ -1,3 +1,4 @@
+import type { GlobalOfficeAction, GlobalOfficeFile, GlobalOfficeRoom, GlobalOfficeState } from "./globalOffice";
 import type { OfficeAgentId, OfficeDecision, OfficeLayout, OfficeState } from "./office";
 export type Provider = "codex" | "claude" | "antigravity";
 export type Status =
@@ -352,6 +353,7 @@ export type Request =
   | { action: "readClipboard" }
   | { action: "pasteImage" }
   | { action: "writeClipboard"; text: string }
+  | { action: "globalOffice"; input: GlobalOfficeAction }
   | { action: "officeState"; projectId: string }
   | { action: "officeAsk"; projectId: string; agentId: OfficeAgentId; text: string }
   | { action: "officeRead"; projectId: string }
@@ -396,6 +398,9 @@ export interface ChatSearchHit {
   excerpt: string;
 }
 export type Response =
+  | GlobalOfficeState
+  | GlobalOfficeFile
+  | GlobalOfficeRoom[]
   | OfficeState
   | OfficeDecision
   | WslAgents
@@ -459,7 +464,8 @@ export type Signal =
   | { kind: "terminal"; taskId: string; data: string; offset: number }
   | { kind: "shell"; id: string; data: string }
   | { kind: "shellEnded"; id: string; code: number }
-  | { kind: "office"; state: OfficeState };
+  | { kind: "office"; state: OfficeState }
+  | { kind: "globalOffice"; state: GlobalOfficeState };
 // Atualização do próprio app. "unsupported" vale para execuções de desenvolvimento e para o
 // pacote .deb, que o electron-updater não atualiza sozinho.
 export type UpdateStatus =

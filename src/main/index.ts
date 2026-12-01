@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { mergePath, readLoginPath } from "./loginPath";
 import { mkdirSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Store } from "./store";
 import { GitService } from "./git";
 import { Coordinator } from "./coordinator";
@@ -15,6 +15,7 @@ import { ptyDriver } from "./pty";
 import { Service } from "./service";
 import { requestSchema } from "./schema";
 import type { Signal, Task } from "../shared/contracts";
+import type { GlobalOfficeRoom } from "../shared/globalOffice";
 import { Shells } from "./shells";
 import { ChatManager } from "./chat";
 import { MemoryMcp } from "./memoryMcp";
@@ -30,6 +31,8 @@ import { startUpdater, type Updater } from "./updater";
 import { pluginSchemePrivileges, setupPlugins } from "./plugins/electron";
 import { YouTube } from "./youtube";
 import { Office } from "./office";
+import { GlobalOffice } from "./globalOffice";
+import { checkoutOf } from "./checkout";
 import { prepareMemory } from "./memory";
 import { isFolderProject } from "./workspace";
 import { clipboardFiles, FILE_FORMATS } from "./files";
@@ -43,6 +46,7 @@ let logs: TerminalLogs | undefined;
 let shells: Shells | undefined;
 let chat: ChatManager | undefined;
 let office: Office | undefined;
+let globalOffice: GlobalOffice | undefined;
 let memoryMcp: MemoryMcp | null = null;
 let sshMcp: SshMcp | null = null;
 let closing = false;
@@ -75,7 +79,7 @@ else {
       const officeAssets =
         [join(process.resourcesPath, "office-assets"), join(here, "../../resources/office-assets")].find((dir) => existsSync(dir)) ??
         join(process.resourcesPath, "office-assets");
-      protocol.handle(ASSET_SCHEME, (request) => assetResponse(officeAssets, request.url));
+      protocol.handle(ASSET_SCHEME, (request) => assetResponse(officeAssets, request.url, process.env.GOLFINHO_CALL_ASSETS));
       if (process.platform === "darwin" && !app.isPackaged) app.dock?.setIcon(icon);
       const home = app.getPath("userData");
       mkdirSync(home, { recursive: true, mode: 0o700 });
@@ -86,13 +90,84 @@ else {
       const signal = (s: Signal) => {
         if (window && !window.isDestroyed()) window.webContents.send("golfinho:signal", s);
       };
-      const changed = () => signal({ kind: "changed" });
+      const changed = () => {
+        signal({ kind: "changed" });
+        globalOffice?.refreshTask();
+      };
       const git = new GitService();
       logs = new TerminalLogs(directory, signal);
       coordinator = new Coordinator(store, git, ptyDriver, logs, changed, join(home, "worktrees"));
       shells = new Shells(ptyDriver, signal);
+      const officeVault = vaultFrom(safeStorage);
+      type OfficeAccounts = { pending?: string; rooms: { room: GlobalOfficeRoom; token: string }[] };
+      const officeAccounts = new Map<string, OfficeAccounts>();
+      const savedOfficeAccounts = new Map<string, string>();
+      const officeTokenKey = (url: string) => "office:" + createHash("sha256").update(url).digest("hex");
+      const accountsFor = (url: string): OfficeAccounts => {
+        const cached = officeAccounts.get(url);
+        if (cached) return cached;
+        let accounts: OfficeAccounts = { rooms: [] };
+        try {
+          const encrypted = store!.secret(officeTokenKey(url));
+          if (encrypted) {
+            const saved = officeVault.decrypt(encrypted);
+            accounts = saved.startsWith("{") ? JSON.parse(saved) : { rooms: [], pending: saved };
+            savedOfficeAccounts.set(url, saved);
+          }
+        } catch {
+          // Sem sessão legível, a próxima entrada usa convite ou criação de sala.
+        }
+        officeAccounts.set(url, accounts);
+        return accounts;
+      };
+      globalOffice = new GlobalOffice({
+        task: (id) => {
+          try {
+            const task = store!.task(id);
+            const project = store!.project(task.projectId);
+            if (task.archived || project.archived) return null;
+            const folder = isFolderProject(project);
+            return {
+              projectId: project.id, projectName: project.name.slice(0, 200), provider: task.provider,
+              root: checkoutOf(task, project) ?? (folder ? project.path : null),
+              branch: folder ? undefined : task.branch,
+            };
+          } catch {
+            return null;
+          }
+        },
+        checkCheckout: (root, branch) => git.requireCurrent(root, branch),
+        token: (url, roomId) => {
+          const accounts = accountsFor(url);
+          if (roomId) return accounts.rooms.find(({ room }) => room.id === roomId)?.token ?? null;
+          return accounts.pending ?? (accounts.rooms.length === 1 ? accounts.rooms[0].token : null);
+        },
+        rooms: (url) => accountsFor(url).rooms.map(({ room }) => room),
+        saveToken: (url, token, room) => {
+          const accounts = accountsFor(url);
+          if (room) {
+            const existing = accounts.rooms.findIndex((entry) => entry.room.id === room.id);
+            const entry = { room, token };
+            if (existing === -1) accounts.rooms.push(entry);
+            else accounts.rooms[existing] = entry;
+            if (accounts.pending === token) delete accounts.pending;
+          } else {
+            accounts.pending = token;
+          }
+          const data = JSON.stringify(accounts);
+          if (savedOfficeAccounts.get(url) === data) return;
+          if (!officeVault.available() ||
+              (process.platform === "linux" && safeStorage.getSelectedStorageBackend() === "basic_text")) {
+            throw new Error("Cofre do sistema indisponível.");
+          }
+          store!.setSecret(officeTokenKey(url), officeVault.encrypt(data));
+          savedOfficeAccounts.set(url, data);
+        },
+        emit: (state) => signal({ kind: "globalOffice", state }),
+      });
       chat = new ChatManager((taskId, seq, event) => {
         signal({ kind: "chat", taskId, seq, event });
+        globalOffice?.onChat(taskId, event);
         if (event.type === "delta") return;
         // Fim de cada resposta do agente: o registro da tarefa na memória é atualizado.
         if (event.type === "status" && event.state === "idle") service.remember(taskId);
@@ -181,6 +256,7 @@ else {
         },
       }, shells, vaultFrom(safeStorage), chat, chatImages);
       service.useMemory(memoryMcp);
+      service.useGlobalOffice(globalOffice);
       // Servidor MCP de análise SSH (expõe apenas os servidores que o usuário liberou para IA).
       sshMcp = new SshMcp(
         store,
@@ -430,6 +506,7 @@ else {
       shells?.closeAll();
       chat?.stopAll();
       office?.stop();
+      globalOffice?.stop();
       await coordinator?.shutdown();
       await memoryMcp?.stop();
       await sshMcp?.stop();

@@ -55,11 +55,12 @@ import { SshPanel } from "./SshPanel";
 import { HelpPane } from "./HelpPane";
 import { MemoryPane } from "./MemoryPane";
 import { OfficePane } from "./OfficePane";
+import { GlobalOfficePane } from "./GlobalOfficePane";
 import { OfficeTutorial } from "./OfficeTutorial";
 import { OfficeOff } from "./OfficeOff";
 import { SettingsPanel } from "./SettingsPanel";
 import { TaskForm } from "./TaskForm";
-import { ConfirmProvider, useConfirm } from "./ui";
+import { Button, ConfirmProvider, useConfirm } from "./ui";
 import { FileTypeIcon } from "./fileIcons";
 import { RemoteTree } from "./RemoteTree";
 import { RemoteViewer } from "./RemoteViewer";
@@ -172,6 +173,8 @@ function Workspace() {
   const [memoryView, setMemoryView] = useState(false);
   const [youtubeView, setYoutubeView] = useState(false);
   const [officeView, setOfficeView] = useState(false);
+  const [officeMode, setOfficeMode] = useState<"global" | "local">("global");
+  const lastOfficeTask = useRef<string | undefined>(undefined);
   // Onde o YouTube aparece: na própria aba, ao lado da visão atual ou num mini player.
   const [youtubeLayout, setYoutubeLayout] = useState<YouTubeLayout>("tab");
   const [youtubeRatio, setYoutubeRatio] = useState(() => {
@@ -292,6 +295,7 @@ function Workspace() {
   const snapshotEpoch = useRef(0);
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
+  if (selected) lastOfficeTask.current = selected;
   const report = useCallback(
     (e: unknown) => setError(e instanceof Error ? e.message : String(e)),
     [],
@@ -1191,20 +1195,22 @@ function Workspace() {
               onOpenTask={openTask}
             />
           )}
-          {officeView && snapshot && !snapshot.settings.office?.tutorial && (
-            <OfficeTutorial
-              projects={snapshot.projects}
-              initialProject={project}
-              settings={snapshot.settings}
-              onClose={() => setOfficeView(false)}
-            />
-          )}
-          {officeView && snapshot && snapshot.settings.office?.tutorial && !snapshot.settings.office.enabled && (
-            <OfficeOff settings={snapshot.settings} />
-          )}
-          {officeView && snapshot && snapshot.settings.office?.tutorial && snapshot.settings.office.enabled && (
-            <OfficePane projects={snapshot.projects} tasks={snapshot.tasks} initialProject={project} onOpenTask={openTask} />
-          )}
+          {officeView && snapshot && <div className="global-office-shell">
+            <nav className="global-office-tabs" aria-label="Modo do Escritório">
+              <Button size="sm" variant={officeMode === "global" ? "primary" : "ghost"} aria-pressed={officeMode === "global"}
+                onClick={() => setOfficeMode("global")}>Global</Button>
+              <Button size="sm" variant={officeMode === "local" ? "primary" : "ghost"} aria-pressed={officeMode === "local"}
+                onClick={() => setOfficeMode("local")}>Local</Button>
+            </nav>
+            {officeMode === "global" ? <GlobalOfficePane
+              projects={snapshot.projects} tasks={snapshot.tasks} initialTaskId={lastOfficeTask.current} />
+              : !snapshot.settings.office?.tutorial ? <OfficeTutorial
+                projects={snapshot.projects} initialProject={project} settings={snapshot.settings}
+                onClose={() => setOfficeView(false)} />
+              : snapshot.settings.office.enabled ? <OfficePane
+                projects={snapshot.projects} tasks={snapshot.tasks} initialProject={project} onOpenTask={openTask} />
+              : <OfficeOff settings={snapshot.settings} />}
+          </div>}
           {sshView && snapshot && (
             <SshPanel
               connections={snapshot.settings.ssh}

@@ -409,8 +409,8 @@ export class Store {
   deleteSecret(id: string) {
     this.db.prepare("DELETE FROM secrets WHERE id=?").run(id);
   }
-  secretIds(): string[] {
-    return this.db.prepare("SELECT id FROM secrets").all().map((row) => String(row.id));
+  sshSecretIds(): string[] {
+    return this.db.prepare("SELECT id FROM secrets WHERE id NOT LIKE 'office:%'").all().map((row) => String(row.id));
   }
   settings(): Settings {
     const row = this.db.prepare("SELECT body FROM settings WHERE id=1").get();

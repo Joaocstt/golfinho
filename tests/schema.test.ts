@@ -70,3 +70,10 @@ it("aceita só os modos de permissão conhecidos do chat", () => {
   expect(requestSchema.safeParse({ action: "setChatPermissionMode", taskId, mode: "auto" }).success).toBe(true);
   expect(requestSchema.safeParse({ action: "setChatPermissionMode", taskId, mode: "dontAsk" }).success).toBe(false);
 });
+
+it("aceita criar uma sala do Escritório Global pelo IPC", () => {
+  const input = {
+    type: "join", url: "ws://127.0.0.1:8787", roomName: "Estúdio", name: "Joana",
+  };
+  expect(requestSchema.parse({ action: "globalOffice", input })).toEqual({ action: "globalOffice", input });
+});

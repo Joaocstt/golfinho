@@ -4,3 +4,4 @@ coverage/
 *.log
 dist/
 release/
+/global-office.sqlite*

@@ -10,6 +10,7 @@ import { AVATAR_OPTIONS, Character, preloadAvatars } from "./office3d/avatar";
 import { PET_OPTIONS, PetFollower, makePet } from "./office3d/pets";
 import { buildDesk, DEFAULT_DESK, MONITOR_H, MONITOR_W, MONITOR_Y, screenGeometry, type DeskModel, type DeskStyle } from "./office3d/desk3d";
 import { makeChair } from "./office3d/chair";
+import { OFFICE_CAMERA, OfficeLabels } from "./office3d/officeView";
 import { agentDesk, agentLook, bossLook, deskKey, lookKey } from "./office3d/officeLooks";
 import { CALL_THEME as T, cityCanvas, makePlant as callPlant, makeSofa as callSofa, woodCanvas } from "./office3d/room";
 
@@ -462,7 +463,7 @@ function makeScreen(): { group: THREE.Group; canvas: HTMLCanvasElement; texture:
 export class OfficeScene {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
-  private camera = new THREE.PerspectiveCamera(50, 1, 0.1, 200);
+  private camera = new THREE.PerspectiveCamera(OFFICE_CAMERA.fieldOfView, 1, 0.1, 200);
   private room = new THREE.Group();
   private pickables: THREE.Object3D[] = [];
   private floor: THREE.Mesh;
@@ -489,14 +490,14 @@ export class OfficeScene {
     new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)),
     new THREE.LineBasicMaterial({ color: 0xfbbf24 }),
   );
-  private saved = { pitch: 0.92, distance: 8.5 };
+  private saved: { pitch: number; distance: number } = { pitch: OFFICE_CAMERA.pitch, distance: OFFICE_CAMERA.distance };
   private player: Actor | null = null;
   private screensDrawn = -1;
   private guideCone: THREE.Mesh;
   private guideLine: THREE.Line;
   private layout: OfficeLayout | null = null;
   private projectName = "";
-  private labels = new Map<string, HTMLDivElement>();
+  private readonly labels: OfficeLabels;
   private raycaster = new THREE.Raycaster();
   private wallFade = mat("#93a4c0").clone();
   /** Câmera: ângulo em volta do chefe, inclinação e distância. */
@@ -515,16 +516,17 @@ export class OfficeScene {
   private sampleTime = 0;
   private sampleFrames = 0;
   yaw = 0;
-  pitch = 0.92;
-  distance = 8.5;
+  pitch: number = OFFICE_CAMERA.pitch;
+  distance: number = OFFICE_CAMERA.distance;
   private look = new THREE.Vector3();
   private placed = false;
   private heading = Math.PI;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
-    private readonly overlay: HTMLDivElement,
+    overlay: HTMLDivElement,
   ) {
+    this.labels = new OfficeLabels(overlay);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
     this.maxRatio = Math.min(window.devicePixelRatio || 1, 1.5);
     this.ratio = this.maxRatio;
@@ -1100,8 +1102,8 @@ export class OfficeScene {
     };
   }
   orbit(dx: number, dy: number) {
-    this.yaw -= dx * 0.005;
-    this.pitch = Math.min(1.35, Math.max(0.25, this.pitch + dy * 0.006));
+    this.yaw -= dx * OFFICE_CAMERA.horizontalDrag;
+    this.pitch = Math.min(OFFICE_CAMERA.maximumPitch, Math.max(OFFICE_CAMERA.minimumPitch, this.pitch + dy * OFFICE_CAMERA.verticalDrag));
   }
   zoom(delta: number) {
     this.distance = Math.min(this.editOn ? 30 : 14, Math.max(3.2, this.distance * (delta > 0 ? 1.1 : 0.9)));
@@ -1220,7 +1222,7 @@ export class OfficeScene {
     // Câmera em terceira pessoa: atrás e acima do chefe, com suavização.
     // Olha um pouco à frente do chefe: dá para ver para onde ele está indo.
     const ahead = this.basis().forward;
-    const target = this.editOn ? this.editCenter.clone() : new THREE.Vector3(px + U(ahead.x * 60), 0.9, pz + U(ahead.y * 60));
+    const target = this.editOn ? this.editCenter.clone() : new THREE.Vector3(px + ahead.x * OFFICE_CAMERA.lookAhead, OFFICE_CAMERA.targetHeight, pz + ahead.y * OFFICE_CAMERA.lookAhead);
     if (!this.placed) {
       this.look.copy(target);
       this.placed = true;
@@ -1312,44 +1314,15 @@ export class OfficeScene {
 
   // Nomes, balões, o aviso de entregas e o "[E] Falar com": HTML por cima do canvas.
   private drawLabels(v: FrameView) {
-    const used = new Set<string>();
-    const w = this.overlay.clientWidth, h = this.overlay.clientHeight;
-    const place = (key: string, className: string, text: string, at: THREE.Vector3) => {
-      const p = at.clone().project(this.camera);
-      if (p.z > 1 || p.z < -1) return;
-      let el = this.labels.get(key);
-      if (!el) {
-        el = document.createElement("div");
-        this.overlay.appendChild(el);
-        this.labels.set(key, el);
+    this.labels.draw(this.camera, (place) => {
+      for (const a of v.agents) {
+        const p = this.people.get(a.agent.id);
+        place(`name:${a.agent.id}`, "office3d-name", `${a.agent.name} · ${a.agent.role}`, new THREE.Vector3(a.agent.desk.col + 1.5, 0.1, a.agent.desk.row + 1.98));
+        if (a.bubble && p) place(`bubble:${a.agent.id}`, "office3d-bubble", a.bubble, p.holder.position.clone().add(new THREE.Vector3(0, p.seated ? 1.3 : 1.6, 0)));
       }
-      if (el.className !== className) el.className = className;
-      if (el.textContent !== text) {
-        el.textContent = text;
-        // Medir força o navegador a recalcular a página: só quando o texto muda.
-        el.dataset.w = String(el.offsetWidth);
-        el.dataset.h = String(el.offsetHeight);
-      }
-      // Preso dentro da tela: um balão de quem está no fundo não some pela borda de cima.
-      const half = Math.min(110, Number(el.dataset.w) / 2 || 40);
-      const x = Math.round(Math.min(w - half - 4, Math.max(half + 4, ((p.x + 1) / 2) * w)));
-      const y = Math.round(Math.min(h - 4, Math.max((Number(el.dataset.h) || 20) + 4, ((1 - p.y) / 2) * h)));
-      const transform = `translate(-50%, -100%) translate(${x}px, ${y}px)`;
-      if (el.style.transform !== transform) el.style.transform = transform;
-      used.add(key);
-    };
-    for (const a of v.agents) {
-      const p = this.people.get(a.agent.id);
-      place(`name:${a.agent.id}`, "office3d-name", `${a.agent.name} · ${a.agent.role}`, new THREE.Vector3(a.agent.desk.col + 1.5, 0.1, a.agent.desk.row + 1.98));
-      if (a.bubble && p) place(`bubble:${a.agent.id}`, "office3d-bubble", a.bubble, p.holder.position.clone().add(new THREE.Vector3(0, p.seated ? 1.3 : 1.6, 0)));
-    }
-    if (v.unread) place("unread", "office3d-badge", String(v.unread), this.bossAnchor);
-    if (v.prompt && this.player) place("prompt", "office3d-prompt", v.prompt, this.player.holder.position.clone().add(new THREE.Vector3(0, 1.7, 0)));
-    for (const [key, el] of this.labels)
-      if (!used.has(key)) {
-        el.remove();
-        this.labels.delete(key);
-      }
+      if (v.unread) place("unread", "office3d-badge", String(v.unread), this.bossAnchor);
+      if (v.prompt && this.player) place("prompt", "office3d-prompt", v.prompt, this.player.holder.position.clone().add(new THREE.Vector3(0, 1.7, 0)));
+    });
   }
 
   dispose() {
@@ -1359,7 +1332,6 @@ export class OfficeScene {
       d.model.dispose();
       d.screen.texture.dispose();
     }
-    for (const el of this.labels.values()) el.remove();
     this.labels.clear();
     this.scene.traverse((o) => {
       if (o instanceof THREE.Mesh) o.geometry.dispose();
