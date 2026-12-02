@@ -2805,11 +2805,20 @@ select {
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
   font-size: 14px;
   line-height: 1.55;
 }
-.chat-log > * {
+.chat-log:not([data-away]) {
+  overflow-anchor: none;
+}
+.chat-log-content {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  min-width: 0;
+  gap: 4px;
+}
+.chat-log-content > * {
   flex-shrink: 0;
 }
 .chat-empty,
@@ -4251,7 +4260,7 @@ select {
 .chat-pane {
   position: relative;
 }
-.chat-log > :first-child {
+.chat-log-content > :first-child {
   margin-top: 0;
 }
 .chat-user {
@@ -9259,11 +9268,10 @@ select {
 }
 .chat-log {
   padding: 20px 16px 8px;
-  gap: 4px;
   font-size: 15px;
   line-height: 1.65;
 }
-.chat-log > * {
+.chat-log-content > * {
   box-sizing: border-box;
   width: 100%;
   max-width: var(--chat-column);
@@ -9896,7 +9904,7 @@ select {
   }
 }
 /* Primeira mensagem: saudação no meio da conversa vazia. */
-.chat-log:has(> .chat-welcome) {
+.chat-log-content:has(> .chat-welcome) {
   justify-content: center;
 }
 .chat-welcome {

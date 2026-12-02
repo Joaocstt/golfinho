@@ -22,6 +22,105 @@ function mountWith(events: ChatEvent[], props: Partial<React.ComponentProps<type
 
 afterEach(() => cleanup());
 
+it("volta ao fim do chat do Antigravity mesmo quando o histórico cresce com o painel oculto", async () => {
+  let height = 0;
+  let viewport = 0;
+  let scrollTop = 0;
+  const resize = vi.fn();
+  vi.stubGlobal("ResizeObserver", class implements ResizeObserver {
+    constructor(callback: ResizeObserverCallback) { resize.mockImplementation(() => callback([], this)); }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  });
+  const oldScroll = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {
+    if (viewport) scrollTop = Math.max(0, height - viewport);
+  });
+  try {
+    const { container } = mountWith([{ type: "user", text: "Mensagem anterior" }], { provider: "antigravity" });
+    const log = container.querySelector<HTMLDivElement>(".chat-log")!;
+    Object.defineProperties(log, {
+      clientHeight: { get: () => viewport },
+      scrollHeight: { get: () => viewport ? height : 0 },
+      scrollTop: { get: () => scrollTop, set: (top) => { scrollTop = top; } },
+    });
+    viewport = 300;
+    height = 900;
+    await screen.findByText("Mensagem anterior");
+    expect(scrollTop).toBe(600);
+
+    viewport = 0;
+    act(() => resize());
+    act(() => signal!({ kind: "chat", taskId: "t", seq: 2, event: {
+      type: "assistant", blocks: [{ kind: "text", text: "Última resposta" }],
+    } }));
+    viewport = 300;
+    height = 1200;
+    act(() => resize());
+    expect(scrollTop).toBe(900);
+
+    height = 1400;
+    act(() => resize());
+    expect(scrollTop).toBe(1100);
+
+    scrollTop = 400;
+    fireEvent.scroll(log);
+    height = 1500;
+    act(() => resize());
+    expect(scrollTop).toBe(400);
+    fireEvent.click(screen.getByRole("button", { name: "Ir para o fim da conversa" }));
+    expect(scrollTop).toBe(1200);
+  } finally {
+    oldScroll.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(["Enter", "botão Enviar"])("segue a nova mensagem após enviar com %s enquanto lê o histórico", async (method) => {
+  const onDraftChange = vi.fn();
+  const { container } = mountWith([{ type: "user", text: "Mensagem anterior" }], {
+    provider: "antigravity", draft: "Minha nova mensagem", onDraftChange,
+  });
+  const log = container.querySelector<HTMLDivElement>(".chat-log")!;
+  let height = 1000;
+  Object.defineProperties(log, {
+    clientHeight: { value: 300 },
+    scrollHeight: { get: () => height },
+  });
+  await screen.findByText("Mensagem anterior");
+  expect(log.scrollTop).toBe(700);
+
+  log.scrollTop = 250;
+  fireEvent.scroll(log);
+  expect(screen.getByRole("button", { name: "Ir para o fim da conversa" })).toBeTruthy();
+  if (method === "Enter") fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+  else fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
+  expect(onDraftChange).toHaveBeenCalledWith("");
+  expect(window.golfinho.request).toHaveBeenCalledWith({ action: "chatSend", taskId: "t", text: "Minha nova mensagem" });
+  expect(log.scrollTop).toBe(700);
+
+  height += 100;
+  act(() => signal!({ kind: "chat", taskId: "t", seq: 2, event: { type: "user", text: "Minha nova mensagem" } }));
+  expect(log.scrollTop).toBe(800);
+  expect(screen.queryByRole("button", { name: "Ir para o fim da conversa" })).toBeNull();
+});
+
+it("não volta a um resultado antigo da busca depois de enviar", async () => {
+  const revealed = vi.spyOn(Element.prototype, "scrollIntoView");
+  try {
+    mountWith([{ type: "user", text: "Resultado antigo" }], {
+      provider: "antigravity", draft: "Continuar a conversa", jumpTarget: { seq: 1, version: 1 },
+    });
+    await waitFor(() => expect(revealed).toHaveBeenCalledWith({ block: "center" }));
+    revealed.mockClear();
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+    act(() => signal!({ kind: "chat", taskId: "t", seq: 2, event: { type: "user", text: "Continuar a conversa" } }));
+    expect(revealed).not.toHaveBeenCalledWith({ block: "center" });
+  } finally {
+    revealed.mockRestore();
+  }
+});
+
 it.each([
   ["[Plano](file:///home/dev/projeto/docs/Plano%20de%20ação.md:12)", "/home/dev/projeto/docs/Plano de ação.md"],
   ["[Plano](docs/plano.md#L12)", "docs/plano.md"],

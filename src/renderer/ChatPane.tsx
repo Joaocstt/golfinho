@@ -486,10 +486,36 @@ export function ChatPane({ taskId, provider, model, permissionMode, effort, draf
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items, handoff]);
-  const bottom = useRef<HTMLDivElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
+  const logContentRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const [away, setAway] = useState(false);
+  const followEnd = useRef(true);
+  const scrollToEnd = useCallback(() => {
+    const log = logRef.current;
+    if (log?.clientHeight) log.scrollTop = Math.max(0, log.scrollHeight - log.clientHeight);
+  }, []);
+  const resumeFollowing = () => {
+    followEnd.current = true;
+    setAway(false);
+    scrollToEnd();
+  };
+  useLayoutEffect(() => {
+    followEnd.current = true;
+    setAway(false);
+  }, [taskId]);
+  useLayoutEffect(() => {
+    const log = logRef.current;
+    const content = logContentRef.current;
+    if (!log || !content || typeof ResizeObserver === "undefined") return;
+    // A aba pode voltar a ter altura ou uma imagem pode chegar sem o histórico mudar.
+    const observer = new ResizeObserver(() => {
+      if (followEnd.current) scrollToEnd();
+    });
+    observer.observe(log);
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [scrollToEnd]);
   useLayoutEffect(() => {
     const composer = composerRef.current;
     if (!composer) return;
@@ -500,7 +526,10 @@ export function ChatPane({ taskId, provider, model, permissionMode, effort, draf
   }, [draft]);
   function onLogScroll(e: React.UIEvent<HTMLDivElement>) {
     const el = e.currentTarget;
-    setAway(el.scrollHeight - el.scrollTop - el.clientHeight > 120);
+    if (!el.clientHeight) return;
+    const scrolledAway = el.scrollHeight - el.scrollTop - el.clientHeight > 120;
+    followEnd.current = !scrolledAway;
+    setAway(scrolledAway);
   }
   useEffect(() => {
     let active = true;
@@ -545,9 +574,9 @@ export function ChatPane({ taskId, provider, model, permissionMode, effort, draf
   const events = useMemo(() => items.map((item) => item.event), [items]);
   const lastStatus = [...events].reverse().find((e): e is Extract<ChatEvent, { type: "status" }> => e.type === "status");
   const busy = lastStatus?.state === "running";
-  useEffect(() => {
-    bottom.current?.scrollIntoView({ block: "end" });
-  }, [items, busy]);
+  useLayoutEffect(() => {
+    if (followEnd.current) scrollToEnd();
+  }, [items, live, active, draft, attachments.length, scrollToEnd]);
   // Resultado de cada ferramenta pelo id: aparece dentro do cartão dela, não solto na conversa.
   const results = useMemo(() => {
     const map = new Map<string, ToolResult>();
@@ -694,6 +723,9 @@ export function ChatPane({ taskId, provider, model, permissionMode, effort, draf
     const text = (override ?? draft).trim();
     if (!text && !attachments.length) return;
     const images = attachments;
+    setSearchOpen(false);
+    setPinnedSeq(null);
+    resumeFollowing();
     onDraftChange("");
     setAttachments([]);
     try {
@@ -1057,40 +1089,41 @@ export function ChatPane({ taskId, provider, model, permissionMode, effort, draf
           )}
         </div>
       )}
-      <div className="chat-log" ref={logRef} onScroll={onLogScroll}>
-        {items.length === 0 && (
-          <div className="chat-welcome">
-            <AgentMark provider={provider} size={38} />
-            <h2>{WELCOME_TITLES[provider] ?? "Como posso ajudar?"}</h2>
-            <p className="chat-empty">Escreva uma mensagem para começar a conversa nesta tarefa.</p>
-          </div>
-        )}
-        {items.length > shownItems.length && (
-          <button type="button" className="chat-more" onClick={() => setShown((n) => n + MESSAGES_PAGE)}>
-            Carregar anteriores ({items.length - shownItems.length})
-          </button>
-        )}
-        {messages}
-        {live && (
-          <div className="chat-assistant chat-live">
-            {live.thinking && <Thinking text={live.thinking} live={!live.text} />}
-            {live.text && <Markdown text={live.text} />}
-          </div>
-        )}
-        {busy && !live?.text && (
-          <p className="chat-busy">
-            <AgentMark provider={provider} size={16} busy />
-            {LABELS[provider] ?? "O agente"} está pensando
-          </p>
-        )}
-        <div ref={bottom} />
+      <div className="chat-log" ref={logRef} onScroll={onLogScroll} data-away={away || undefined}>
+        <div className="chat-log-content" ref={logContentRef}>
+          {items.length === 0 && (
+            <div className="chat-welcome">
+              <AgentMark provider={provider} size={38} />
+              <h2>{WELCOME_TITLES[provider] ?? "Como posso ajudar?"}</h2>
+              <p className="chat-empty">Escreva uma mensagem para começar a conversa nesta tarefa.</p>
+            </div>
+          )}
+          {items.length > shownItems.length && (
+            <button type="button" className="chat-more" onClick={() => setShown((n) => n + MESSAGES_PAGE)}>
+              Carregar anteriores ({items.length - shownItems.length})
+            </button>
+          )}
+          {messages}
+          {live && (
+            <div className="chat-assistant chat-live">
+              {live.thinking && <Thinking text={live.thinking} live={!live.text} />}
+              {live.text && <Markdown text={live.text} />}
+            </div>
+          )}
+          {busy && !live?.text && (
+            <p className="chat-busy">
+              <AgentMark provider={provider} size={16} busy />
+              {LABELS[provider] ?? "O agente"} está pensando
+            </p>
+          )}
+        </div>
       </div>
       {away && (
         <button
           type="button"
           className="chat-to-end"
           aria-label="Ir para o fim da conversa"
-          onClick={() => bottom.current?.scrollIntoView({ block: "end" })}
+          onClick={resumeFollowing}
         >
           ↓
         </button>
