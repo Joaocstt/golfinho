@@ -56,6 +56,7 @@ export function OfficeSide({
   onTelao,
   onMeeting,
   onAgent,
+  onTutorial,
 }: {
   projects: Project[];
   projectId: string;
@@ -66,6 +67,7 @@ export function OfficeSide({
   onTelao: () => void;
   onMeeting: () => void;
   onAgent: (a: OfficeAgent) => void;
+  onTutorial?: () => void;
 }) {
   const [all, setAll] = useState(false);
   const jobs = office?.jobs ?? [];
@@ -179,6 +181,14 @@ export function OfficeSide({
 
       <p className="side-help">
         <kbd>WASD</kbd> andar · <kbd>E</kbd> interagir · <kbd>F</kbd> tela cheia · arraste para girar
+        {onTutorial && (
+          <>
+            {" · "}
+            <button type="button" className="side-link" onClick={onTutorial}>
+              Rever o tutorial
+            </button>
+          </>
+        )}
       </p>
     </div>
   );

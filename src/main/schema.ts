@@ -95,6 +95,19 @@ const officeLayout = z
   .strict();
 const memoryKind = z.enum(["decisao", "convencao", "armadilha", "contexto", "tarefa"]);
 export const requestSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("httpSend"), input: z.object({
+    id, projectId: id,
+    method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]),
+    url: z.string().trim().min(1).max(8192),
+    headers: z.array(z.object({ name: z.string().min(1).max(256), value: z.string().max(16384) }).strict()).max(100),
+    body: z.string().max(2 * 1024 * 1024), timeoutMs: z.number().int().min(1000).max(120000),
+  }).strict() }).strict(),
+  z.object({ action: z.literal("httpCancel"), id }).strict(),
+  z.object({ action: z.literal("httpHistory"), projectId: id }).strict(),
+  z.object({ action: z.literal("httpHistoryClear"), projectId: id }).strict(),
+  z.object({ action: z.literal("httpDiscoverEndpoints"), projectId: id, id }).strict(),
+  z.object({ action: z.literal("httpCancelDiscovery"), id }).strict(),
+  z.object({ action: z.literal("httpDiscoveredCollection"), projectId: id }).strict(),
   z.object({ action: z.literal("readClipboard") }).strict(),
   z.object({ action: z.literal("pasteImage") }).strict(),
   z.object({ action: z.literal("chatImportImages"), paths: z.array(z.string().min(1).max(4096)).min(1).max(8) }).strict(),
@@ -144,6 +157,7 @@ export const requestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("wslAgents"), projectId: id }).strict(),
   z.object({ action: z.literal("branches"), projectId: id }).strict(),
   z.object({ action: z.literal("quota"), provider, refresh: z.boolean().optional() }).strict(),
+  z.object({ action: z.literal("cliLogout"), provider: z.enum(["codex", "claude"]) }).strict(),
   z.object({ action: z.literal("deleteInfo"), taskId: id }).strict(),
   z.object({ action: z.literal("deleteTask"), taskId: id }).strict(),
   z.object({ action: z.literal("archiveTask"), taskId: id, archived: z.boolean() }).strict(),
@@ -271,14 +285,14 @@ export const requestSchema = z.discriminatedUnion("action", [
     .object({
       action: z.literal("setChatEffort"),
       taskId: id,
-      effort: z.enum(["low", "medium", "high", "xhigh", "max"]).nullable(),
+      effort: z.string().min(1).max(64).regex(/^[a-zA-Z0-9_-]+$/).nullable(),
     })
     .strict(),
   z.object({ action: z.literal("setTaskAgent"), taskId: id, provider }).strict(),
   z.object({ action: z.literal("chatCompact"), taskId: id }).strict(),
   z.object({ action: z.literal("chatInterrupt"), taskId: id }).strict(),
   z.object({ action: z.literal("chatHistory"), taskId: id }).strict(),
-  z.object({ action: z.literal("chatModels"), taskId: id }).strict(),
+  z.object({ action: z.literal("chatModels"), taskId: id, refresh: z.boolean().optional() }).strict(),
   z.object({ action: z.literal("chatCommands"), taskId: id }).strict(),
   z.object({ action: z.literal("endSession"), taskId: id }).strict(),
   z.object({ action: z.literal("testActivate"), taskId: id }).strict(),

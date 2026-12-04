@@ -4,7 +4,8 @@ import remarkGfm from "remark-gfm";
 import { Brain, ChevronDown, ChevronUp, CornerDownLeft, Lock, Play, Plus, Search, Square, X } from "lucide-react";
 import type { ChatBlock, ChatCommandOption, ChatEvent, ChatHistoryItem, ChatEffort, ChatModelOption, ChatPermissionMode, ChatSearchHit, Provider, Request } from "../shared/contracts";
 import { currentContext } from "../shared/chatContext";
-import { CommandMenu, ModelMenu, PermissionMenu, matchCommands } from "./ChatMenus";
+import { CommandMenu, EffortMenu, ModelMenu, PermissionMenu, matchCommands } from "./ChatMenus";
+import { useConfirm } from "./ui";
 import { QuestionCard } from "./ChatQuestions";
 import { AgentIcon } from "./agentIcons";
 import { absolutePathIn, asFilePath, markdownFilePath } from "./filePaths";
@@ -14,9 +15,9 @@ export interface ChatPaneProps {
   taskId: string;
   provider: string;
   model?: string | null;
-  /** Modo de permissão do Claude; null = pedir aprovação. */
+  /** Modo de permissão do provedor; null = padrão. */
   permissionMode?: ChatPermissionMode | null;
-  /** Esforço do Claude; null = padrão do modelo. */
+  /** Esforço; null = padrão do modelo. */
   effort?: ChatEffort | null;
   draft: string;
   onDraftChange: (draft: string) => void;
@@ -63,11 +64,6 @@ const MODELS: Record<string, { value: string; label: string }[]> = {
   ],
   codex: [
     { value: "", label: "Padrão" },
-    { value: "gpt-5.6-sol", label: "GPT-5.6 Sol" },
-    { value: "gpt-5.6-luna", label: "GPT-5.6 Luna" },
-    { value: "gpt-5.6-terra", label: "GPT-5.6 Terra" },
-    { value: "gpt-6-sol", label: "GPT-6 Sol" },
-    { value: "gpt-6-luna", label: "GPT-6 Luna" },
   ],
   antigravity: [
     { value: "", label: "Padrão" },
@@ -375,6 +371,8 @@ const Blocks = memo(function Blocks({ blocks, results }: { blocks: ChatBlock[]; 
   );
 });
 export function ChatPane({ taskId, provider, model, permissionMode, effort, draft, onDraftChange, onError, approvalTarget, jumpTarget, onOpenConversation, active = true, locked, onOpenFile }: ChatPaneProps) {
+  const confirm = useConfirm();
+  const isCodex = provider === "codex";
   const [preview, setPreview] = useState<string | null>(null);
   const [items, setItems] = useState<ChatHistoryItem[]>([]);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -398,21 +396,29 @@ export function ChatPane({ taskId, provider, model, permissionMode, effort, draf
     setPinnedSeq(null);
     composerRef.current?.focus();
   }, []);
-  // Modelos informados pela CLI (com versão); enquanto não chegam, ou se falhar, fica a lista fixa.
+  // Codex usa o catálogo da conta. O Claude ainda tem opções genéricas enquanto a CLI carrega.
   const [cliModels, setCliModels] = useState<ChatModelOption[] | null>(null);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogRefresh, setCatalogRefresh] = useState(0);
   useEffect(() => {
+    if (provider !== "claude" && provider !== "codex") {
+      setCliModels(null);
+      setCatalogLoading(false);
+      return;
+    }
     let alive = true;
     setCliModels(null);
-    if (provider !== "claude") return;
-    request<ChatModelOption[]>({ action: "chatModels", taskId })
+    setCatalogLoading(true);
+    request<ChatModelOption[]>({ action: "chatModels", taskId, ...(catalogRefresh ? { refresh: true } : {}) })
       .then((list) => {
         if (alive && list?.length) setCliModels(list);
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => { if (alive) setCatalogLoading(false); });
     return () => {
       alive = false;
     };
-  }, [taskId, provider]);
+  }, [taskId, provider, catalogRefresh]);
   // Comandos de barra do Claude (/usage, /compact, skills…), para o menu que abre ao digitar "/".
   const [commands, setCommands] = useState<ChatCommandOption[]>([]);
   useEffect(() => {
@@ -437,6 +443,17 @@ export function ChatPane({ taskId, provider, model, permissionMode, effort, draf
   const baseModels: ChatModelOption[] = cliModels ?? MODELS[provider] ?? MODELS.claude;
   // O modelo salvo na tarefa sempre aparece, mesmo que a lista não o tenha.
   const modelOptions = model && !baseModels.some((m) => m.value === model) ? [...baseModels, { value: model, label: model }] : baseModels;
+  const codexEfforts = modelOptions.find((entry) => entry.value === (model ?? ""))?.efforts ?? [];
+  const selectEffort = (value: ChatEffort | null) => request({ action: "setChatEffort", taskId, effort: value }).catch(onError);
+  async function selectPermission(mode: ChatPermissionMode) {
+    if (isCodex && mode === "bypassPermissions" && !(await confirm({
+      title: "Permitir acesso total ao Codex?",
+      message: "A partir da próxima mensagem, o Codex poderá rodar comandos fora do projeto e acessar a rede sem pedir aprovação.",
+      tone: "danger",
+      confirmLabel: "Ativar acesso total",
+    }))) return;
+    await request({ action: "setChatPermissionMode", taskId, mode }).catch(onError);
+  }
   // Resposta chegando token a token; some quando a mensagem completa é guardada.
   const [live, setLive] = useState<{ text: string; thinking: string } | null>(null);
   const [attachments, setAttachments] = useState<string[]>([]);
@@ -1249,20 +1266,27 @@ export function ChatPane({ taskId, provider, model, permissionMode, effort, draf
                     Compactar
                   </button>
                 )}
-                <span className="chat-disclaimer">{LABELS[provider] ?? "O agente"} é uma IA e pode cometer erros.</span>
+                {!isCodex && <span className="chat-disclaimer">{LABELS[provider] ?? "O agente"} é uma IA e pode cometer erros.</span>}
+                {isCodex && <div className="codex-access-control">
+                  <PermissionMenu mode={permissionMode ?? "default"} codex onMode={(mode) => void selectPermission(mode)} />
+                </div>}
                 <ModelMenu
                   models={modelOptions}
                   model={model ?? null}
                   effort={effort ?? null}
                   canChangeModel
                   showEffort={provider === "claude"}
+                  flat={isCodex}
+                  catalogNote={isCodex ? catalogLoading ? "Carregando modelos da conta…" : baseModels.length <= 1 ? "Catálogo indisponível. Ainda é possível usar Padrão." : undefined : undefined}
+                  refreshCatalog={isCodex && !catalogLoading ? () => setCatalogRefresh((value) => value + 1) : undefined}
                   onModel={(value) => request({ action: "setChatModel", taskId, model: value }).catch(onError)}
-                  onEffort={(value) => request({ action: "setChatEffort", taskId, effort: value }).catch(onError)}
+                  onEffort={selectEffort}
                 />
+                {isCodex && codexEfforts.length > 0 && <EffortMenu effort={effort ?? null} options={codexEfforts} onEffort={selectEffort} />}
                 {provider === "claude" && (
                   <PermissionMenu
                     mode={permissionMode ?? "default"}
-                    onMode={(mode) => request({ action: "setChatPermissionMode", taskId, mode }).catch(onError)}
+                    onMode={(mode) => void selectPermission(mode)}
                   />
                 )}
               </>

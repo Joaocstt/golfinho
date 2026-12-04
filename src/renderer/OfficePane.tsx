@@ -132,12 +132,15 @@ export function OfficePane({
   tasks = [],
   initialProject,
   onOpenTask,
+  onReplayTutorial,
 }: {
   projects: Project[];
   /** Tarefas do Golfinho, para o telão mostrar o status das que a equipe criou. */
   tasks?: Task[];
   initialProject: string;
   onOpenTask: (taskId: string) => void;
+  /** Abre o tutorial do Escritório de novo. */
+  onReplayTutorial?: () => void;
 }) {
   const confirm = useConfirm();
   const [projectId, setProjectId] = useState(
@@ -1294,6 +1297,7 @@ export function OfficePane({
             onTelao={() => setModal({ kind: "telao" })}
             onMeeting={() => setModal({ kind: "reuniao" })}
             onAgent={(a) => open({ kind: "agent", agent: a })}
+            onTutorial={onReplayTutorial}
           />
         )}
       </aside>

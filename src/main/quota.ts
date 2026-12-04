@@ -115,16 +115,31 @@ const clamp = (percent: number) => Math.max(0, Math.min(100, Math.round(percent)
 // Codex: protocolo app-server, cujo schema a própria CLI gera. A janela é
 // classificada pela duração declarada, não pela posição no objeto.
 async function codex(command: string): Promise<Omit<ProviderQuota, "provider">> {
+  let rates: any;
+  let accountResult: any;
+  let rateError = "";
+  let gotRates = false;
+  let gotAccount = false;
   const result = (await run(command, ["app-server"], (send, line, done) => {
     const message = parse(line, command);
-    if (message.id === 1)
+    if (message.id === 1) {
+      if (message.error) throw new Error(String(message.error?.message ?? "Falha ao consultar o Codex."));
+      send(JSON.stringify({ method: "initialized" }));
       send(
         JSON.stringify({ jsonrpc: "2.0", id: 2, method: "account/rateLimits/read", params: {} }),
       );
-    if (message.id === 2) {
-      if (message.error) throw new Error(String(message.error?.message ?? "erro no app-server"));
-      done(message.result);
+      send(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "account/read", params: { refreshToken: false } }));
     }
+    if (message.id === 2) {
+      gotRates = true;
+      rates = message.result;
+      rateError = typeof message.error?.message === "string" ? message.error.message : "";
+    }
+    if (message.id === 3) {
+      gotAccount = true;
+      accountResult = message.result;
+    }
+    if (gotRates && gotAccount) done(rates);
   },
   JSON.stringify({
     jsonrpc: "2.0",
@@ -133,6 +148,8 @@ async function codex(command: string): Promise<Omit<ProviderQuota, "provider">> 
     params: { clientInfo: { name: "golfinho", title: "Golfinho", version: "0.1.0" } },
   }))) as Record<string, any>;
   const limits = result?.rateLimits ?? {};
+  const account = accountResult?.account;
+  const auth = account?.type === "apiKey" ? "apiKey" : account ? "signedIn" : accountResult?.requiresOpenaiAuth ? "signedOut" : "unknown";
   const windows: QuotaWindow[] = [];
   for (const slot of [limits.primary, limits.secondary]) {
     if (!slot || typeof slot.usedPercent !== "number") continue;
@@ -146,16 +163,18 @@ async function codex(command: string): Promise<Omit<ProviderQuota, "provider">> 
   }
   return {
     available: windows.length > 0,
-    plan: typeof limits.planType === "string" ? limits.planType : "",
+    plan: typeof limits.planType === "string" ? limits.planType : typeof account?.planType === "string" ? account.planType : "",
+    account: typeof account?.email === "string" ? account.email : account?.type === "amazonBedrock" ? "Amazon Bedrock" : "",
+    auth,
     groups: windows.length ? [{ name: "", windows }] : [],
-    error: windows.length ? "" : "A CLI não informou janelas de 5 h ou semanal.",
+    error: windows.length ? "" : rateError.slice(0, 300) || "A CLI não informou janelas de 5 h ou semanal.",
   };
 }
 // O /usage não diz de quem é a cota; "auth status" diz. Trocar de conta no app ou no
 // navegador não muda o login da CLI, então mostrar o e-mail evita confundir as duas.
 // Falhar aqui não derruba a leitura dos percentuais.
-function claudeAccount(command: string): Promise<{ email: string; plan: string }> {
-  const empty = { email: "", plan: "" };
+function claudeAccount(command: string): Promise<{ email: string; plan: string; auth: NonNullable<ProviderQuota["auth"]> }> {
+  const empty = { email: "", plan: "", auth: "unknown" as const };
   const path = executablePath(command);
   if (!path) return Promise.resolve(empty);
   const target = launchTarget(path, ["auth", "status"]);
@@ -165,8 +184,10 @@ function claudeAccount(command: string): Promise<{ email: string; plan: string }
         const status = JSON.parse(String(stdout));
         const plan = typeof status?.subscriptionType === "string" ? status.subscriptionType : "";
         resolve({
-          email: typeof status?.email === "string" ? status.email : "",
+          email: status?.loggedIn !== false && typeof status?.email === "string" ? status.email : "",
           plan: plan && plan[0].toUpperCase() + plan.slice(1),
+          auth: status?.loggedIn === false ? "signedOut" : status?.apiProvider === "firstParty" && status?.authMethod === "api_key" ? "apiKey"
+            : status?.loggedIn === true ? "signedIn" : "unknown",
         });
       } catch {
         resolve(empty);
@@ -177,12 +198,17 @@ function claudeAccount(command: string): Promise<{ email: string; plan: string }
 // Claude só expõe isso como texto no /usage. Percentuais saem por leitura tolerante;
 // se o formato mudar, vira erro em vez de número inventado.
 async function claude(command: string): Promise<Omit<ProviderQuota, "provider">> {
-  const [payload, account] = (await Promise.all([
-    run(command, ["-p", "/usage", "--output-format", "json"], (_send, line, done) =>
+  const account = await claudeAccount(command);
+  const identity = { plan: account.plan, account: account.email, auth: account.auth };
+  if (account.auth === "signedOut") return { ...identity, available: false, groups: [], error: "Entre na CLI para consultar o consumo." };
+  let payload: Record<string, any>;
+  try {
+    payload = await run(command, ["-p", "/usage", "--output-format", "json"], (_send, line, done) =>
       done(parse(line, command)),
-    ),
-    claudeAccount(command),
-  ])) as [Record<string, any>, { email: string; plan: string }];
+    ) as Record<string, any>;
+  } catch (error) {
+    return { ...identity, available: false, groups: [], error: (error as Error).message.slice(0, 300) };
+  }
   const text = String(payload?.result ?? "");
   // num_turns > 0 significa que /usage virou conversa com o modelo: não insistir.
   if (Number(payload?.num_turns ?? 0) > 0)
@@ -190,6 +216,7 @@ async function claude(command: string): Promise<Omit<ProviderQuota, "provider">>
       available: false,
       plan: account.plan,
       account: account.email,
+      auth: account.auth,
       groups: [],
       error: "A CLI tratou /usage como pergunta em vez de comando.",
     };
@@ -211,6 +238,7 @@ async function claude(command: string): Promise<Omit<ProviderQuota, "provider">>
     available: windows.length > 0,
     plan: account.plan || (/subscription/i.test(text) ? "assinatura" : ""),
     account: account.email,
+    auth: account.auth,
     groups: windows.length ? [{ name: "", windows }] : [],
     error: windows.length ? "" : "Não foi possível ler os percentuais na resposta da CLI.",
   };
@@ -267,4 +295,17 @@ export async function readQuota(provider: Provider, settings: Settings): Promise
       error: (error as Error).message.slice(0, 300),
     };
   }
+}
+
+export function logoutCli(provider: "codex" | "claude", settings: Settings): Promise<void> {
+  const command = settings.executables[provider];
+  const path = executablePath(command);
+  if (!path) return Promise.reject(new Error(`Executável não encontrado: ${command}.`));
+  const target = launchTarget(path, provider === "codex" ? ["logout"] : ["auth", "logout"]);
+  return new Promise((resolve, reject) => {
+    execFile(target.file, target.args, { windowsHide: true, timeout: TIMEOUT }, (error) => {
+      if (error) reject(new Error("A CLI não conseguiu encerrar a sessão. Confira a conta no terminal e tente novamente."));
+      else resolve();
+    });
+  });
 }

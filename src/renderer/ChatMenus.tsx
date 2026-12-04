@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Check, ChevronRight } from "lucide-react";
 import type { ChatCommandOption, ChatEffort, ChatModelOption, ChatPermissionMode } from "../shared/contracts";
-import { EFFORT_LABELS, PERMISSION_MODES } from "../shared/permissionModes";
+import { CODEX_PERMISSION_MODES, effortLabel, PERMISSION_MODES } from "../shared/permissionModes";
 
 // Menus do campo de mensagem no estilo do app do Claude: abrem para cima, item marcado com ✓,
 // atalhos por número e submenus que abrem ao lado.
@@ -115,6 +115,9 @@ export function ModelMenu({
   effort,
   canChangeModel,
   showEffort,
+  flat = false,
+  catalogNote,
+  refreshCatalog,
   onModel,
   onEffort,
 }: {
@@ -123,11 +126,15 @@ export function ModelMenu({
   effort: ChatEffort | null;
   canChangeModel: boolean;
   showEffort: boolean;
+  flat?: boolean;
+  catalogNote?: string;
+  refreshCatalog?: () => void;
   onModel: (value: string | null) => void;
   onEffort: (effort: ChatEffort | null) => void;
 }) {
   const menu = useMenu();
   const current = models.find((m) => m.value === (model ?? ""));
+  const entries = flat ? models : null;
   // Na lista principal ficam os modelos com nome; o padrão e o que for diferente vão para "Mais modelos".
   const main = models.filter((m) => m.value !== "" && /\d/.test(m.label));
   const more = models.filter((m) => !main.includes(m));
@@ -137,7 +144,7 @@ export function ModelMenu({
     if (value !== (model ?? "")) onModel(value || null);
   };
   useEffect(() => {
-    if (!menu.open || !canChangeModel) return;
+    if (!menu.open || !canChangeModel || flat) return;
     const digit = (e: KeyboardEvent) => {
       const n = Number(e.key);
       if (!Number.isInteger(n) || n < 1 || n > main.length) return;
@@ -158,30 +165,30 @@ export function ModelMenu({
         onClick={() => menu.setOpen(!menu.open)}
       >
         <span>{shortName(current, model ?? "Padrão")}</span>
-        {showEffort && effort && <span className="chat-menu-trigger-dim">{EFFORT_LABELS[effort]}</span>}
+        {showEffort && effort && <span className="chat-menu-trigger-dim">{effortLabel(effort)}</span>}
       </button>
       {menu.open && (
         <div className="chat-menu" role="menu" aria-label="Modelos">
-          {(main.length ? main : more).map((m, i) => (
+          {(entries ?? (main.length ? main : more)).map((m, i) => (
             <Item
               key={m.value}
               label={m.label}
-              hint={undefined}
+              hint={flat ? m.description : undefined}
               // No padrão, o ✓ fica no modelo que o padrão usa hoje (como no Claude).
-              selected={m.value === (model ?? "") || (!model && m.label === shortName(current, ""))}
-              shortcut={main.length ? String(i + 1) : undefined}
+              selected={m.value === (model ?? "") || (!flat && !model && m.label === shortName(current, ""))}
+              shortcut={!flat && main.length ? String(i + 1) : undefined}
               disabled={!canChangeModel}
               onSelect={() => choose(m.value)}
             />
           ))}
-          {(showEffort && efforts.length > 0) || (main.length > 0 && more.length > 0) ? <hr /> : null}
+          {!flat && ((showEffort && efforts.length > 0) || (main.length > 0 && more.length > 0)) ? <hr /> : null}
           {showEffort && efforts.length > 0 && (
-            <SubmenuRow id="effort" label="Esforço" value={effort ? EFFORT_LABELS[effort] : "Padrão"} menu={menu}>
+            <SubmenuRow id="effort" label="Esforço" value={effort ? effortLabel(effort) : "Padrão"} menu={menu}>
               <Item label="Padrão" selected={!effort} onSelect={() => { menu.setOpen(false); onEffort(null); }} />
               {efforts.map((level) => (
                 <Item
                   key={level}
-                  label={EFFORT_LABELS[level]}
+                  label={effortLabel(level)}
                   selected={effort === level}
                   onSelect={() => {
                     menu.setOpen(false);
@@ -191,7 +198,7 @@ export function ModelMenu({
               ))}
             </SubmenuRow>
           )}
-          {main.length > 0 && more.length > 0 && (
+          {!flat && main.length > 0 && more.length > 0 && (
             <SubmenuRow id="more" label="Mais modelos" menu={menu}>
               {more.map((m) => (
                 <Item
@@ -204,6 +211,8 @@ export function ModelMenu({
               ))}
             </SubmenuRow>
           )}
+          {catalogNote && <p className="chat-menu-note" role="status">{catalogNote}</p>}
+          {refreshCatalog && <button type="button" className="chat-menu-item" onClick={refreshCatalog}>Atualizar catálogo</button>}
           {!canChangeModel && <p className="chat-menu-note">O modelo muda quando o agente terminar a resposta.</p>}
         </div>
       )}
@@ -213,13 +222,16 @@ export function ModelMenu({
 
 export function PermissionMenu({
   mode,
+  codex = false,
   onMode,
 }: {
   mode: ChatPermissionMode;
+  codex?: boolean;
   onMode: (mode: ChatPermissionMode) => void;
 }) {
   const menu = useMenu();
-  const current = PERMISSION_MODES.find((m) => m.value === mode) ?? PERMISSION_MODES[0];
+  const modes = codex ? CODEX_PERMISSION_MODES : PERMISSION_MODES;
+  const current = modes.find((m) => m.value === mode) ?? modes[0];
   return (
     <div className="chat-menu-anchor" ref={menu.ref}>
       <button
@@ -235,13 +247,13 @@ export function PermissionMenu({
       </button>
       {menu.open && (
         <div className="chat-menu" role="menu" aria-label="Permissões">
-          {PERMISSION_MODES.map((m, i) => (
+          {modes.map((m, i) => (
             <Item
               key={m.value}
               label={m.label}
               hint={m.hint}
-              selected={m.value === mode}
-              shortcut={String(i + 1)}
+              selected={m.value === current.value}
+              shortcut={codex ? undefined : String(i + 1)}
               onSelect={() => {
                 menu.setOpen(false);
                 if (m.value !== mode) onMode(m.value);
@@ -250,6 +262,30 @@ export function PermissionMenu({
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+export function EffortMenu({ effort, options, onEffort }: {
+  effort: ChatEffort | null;
+  options: ChatEffort[];
+  onEffort: (effort: ChatEffort | null) => void;
+}) {
+  const menu = useMenu();
+  const current = effort && options.includes(effort) ? effort : null;
+  return (
+    <div className="chat-menu-anchor" ref={menu.ref}>
+      <button type="button" className="chat-menu-trigger" aria-label="Esforço do Codex" aria-haspopup="menu"
+        aria-expanded={menu.open} onClick={() => menu.setOpen(!menu.open)}>
+        <span className="chat-menu-trigger-dim">Esforço</span>{current ? effortLabel(current) : "Padrão"}
+      </button>
+      {menu.open && <div className="chat-menu" role="menu" aria-label="Esforço">
+        {[null, ...options].map((level) => <Item key={level ?? ""} label={level ? effortLabel(level) : "Padrão"} selected={level === current}
+          onSelect={() => {
+            menu.setOpen(false);
+            if (level !== effort) onEffort(level);
+          }} />)}
+      </div>}
     </div>
   );
 }

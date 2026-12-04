@@ -26,6 +26,7 @@ export interface ChatModelOption {
   value: string;
   label: string;
   description?: string;
+  recommended?: boolean;
   /** Níveis de esforço que o modelo aceita, quando a CLI informa. */
   efforts?: ChatEffort[];
 }
@@ -44,17 +45,17 @@ export interface ChatCommandOption {
   /** Dica de argumentos, como "<arquivo>". */
   hint?: string;
 }
-/** Esforço do Claude na resposta (quanto ele pensa). */
-export type ChatEffort = "low" | "medium" | "high" | "xhigh" | "max";
-/** Modo de permissão do chat do Claude: quanto o agente faz sem pedir aprovação. */
+/** Nível de esforço anunciado pelo modelo da CLI. */
+export type ChatEffort = string;
+/** Modo de permissão salvo por tarefa. Cada provedor oferece seu próprio conjunto. */
 export type ChatPermissionMode = "default" | "acceptEdits" | "plan" | "auto" | "bypassPermissions";
 export interface Task {
   id: string;
   /** Modelo escolhido no chat; null usa o padrão da CLI. */
   model?: string | null;
-  /** Modo de permissão do chat do Claude; null = "default" (pede aprovação). */
+  /** Modo de permissão do chat; null usa o padrão do Golfinho para o provedor. */
   permissionMode?: ChatPermissionMode | null;
-  /** Esforço escolhido no chat do Claude; null = padrão do modelo. */
+  /** Esforço escolhido no chat; null = padrão do modelo. */
   effort?: ChatEffort | null;
   projectId: string;
   title: string;
@@ -232,8 +233,9 @@ export interface ProviderQuota {
   provider: Provider;
   available: boolean;
   plan: string;
-  /** Conta logada na CLI, quando ela informa (hoje só o Claude). */
+  /** Identidade pública informada pela CLI, quando disponível. */
   account?: string;
+  auth?: "signedIn" | "signedOut" | "apiKey" | "unknown";
   groups: QuotaGroup[];
   error: string;
 }
@@ -264,6 +266,13 @@ export interface CreateTask {
   adopt?: boolean;
 }
 export type Request =
+  | { action: "httpSend"; input: import("./httpClient").HttpRequestInput }
+  | { action: "httpCancel"; id: string }
+  | { action: "httpHistory"; projectId: string }
+  | { action: "httpHistoryClear"; projectId: string }
+  | { action: "httpDiscoverEndpoints"; projectId: string; id: string }
+  | { action: "httpCancelDiscovery"; id: string }
+  | { action: "httpDiscoveredCollection"; projectId: string }
   | { action: "snapshot" }
   | { action: "addProject"; path?: string }
   | { action: "removeProject"; projectId: string }
@@ -273,6 +282,7 @@ export type Request =
   | { action: "createTask"; input: CreateTask }
   | { action: "branches"; projectId: string }
   | { action: "quota"; provider: Provider; refresh?: boolean }
+  | { action: "cliLogout"; provider: "codex" | "claude" }
   | { action: "deleteInfo"; taskId: string }
   | { action: "deleteTask"; taskId: string }
   | { action: "archiveTask"; taskId: string; archived: boolean }
@@ -332,7 +342,7 @@ export type Request =
   | { action: "chatInterrupt"; taskId: string }
   | { action: "chatHistory"; taskId: string }
   | { action: "chatSearch"; query: string; taskId?: string; limit?: number }
-  | { action: "chatModels"; taskId: string }
+  | { action: "chatModels"; taskId: string; refresh?: boolean }
   | { action: "chatCommands"; taskId: string }
   | { action: "saveFile"; taskId: string; path: string; content: string }
   | { action: "fileCreate"; taskId: string; path: string; kind: "file" | "directory" }
@@ -398,6 +408,9 @@ export interface ChatSearchHit {
   excerpt: string;
 }
 export type Response =
+  | import("./httpClient").HttpResult
+  | import("./httpClient").HttpHistoryEntry[]
+  | import("./httpClient").HttpDiscoveredCollection
   | GlobalOfficeState
   | GlobalOfficeFile
   | GlobalOfficeRoom[]

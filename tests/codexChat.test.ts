@@ -22,6 +22,12 @@ vi.mock("node:child_process", () => ({
           child.sent.push(message);
           if (fake.autoRespond && message.method === "initialize")
             reply(stdout, { id: message.id, result: { userAgent: "fake" } });
+          if (fake.autoRespond && message.method === "model/list")
+            reply(stdout, { id: message.id, result: { data: [
+              { model: "hidden-model", hidden: true },
+              { model: "alternative-model" },
+              { model: "account-default", isDefault: true },
+            ] } });
           if (fake.autoRespond && message.method === "thread/start")
             reply(stdout, { id: message.id, result: { thread: { id: "thread-1" } } });
           if (fake.autoRespond && message.method === "thread/resume")
@@ -58,10 +64,43 @@ it("faz o handshake, abre a thread e manda o texto como turno", async () => {
   await tick();
   await tick();
   const methods = child().sent.map((m: any) => m.method);
-  expect(methods.slice(0, 4)).toEqual(["initialize", "initialized", "thread/start", "turn/start"]);
+  expect(methods.slice(0, 5)).toEqual(["initialize", "initialized", "model/list", "thread/start", "turn/start"]);
+  expect(child().sent.find((m: any) => m.method === "thread/start").params.model).toBe("account-default");
   const turn = child().sent.find((m: any) => m.method === "turn/start");
-  expect(turn.params).toMatchObject({ threadId: "thread-1", cwd: "C:/repo", input: [{ type: "text", text: "olá" }] });
+  expect(turn.params).toMatchObject({ threadId: "thread-1", cwd: "C:/repo", model: "account-default", input: [{ type: "text", text: "olá" }] });
   expect(events).toContainEqual({ type: "user", text: "olá" });
+});
+it("mantém um modelo escolhido explicitamente e informa a rejeição uma só vez", async () => {
+  session.setModel("explicit-model");
+  session.send("olá");
+  await tick();
+  expect(child().sent.find((m: any) => m.method === "turn/start").params.model).toBe("explicit-model");
+  const error = { message: '{"error":{"code":"model_not_found","subreason":"model_not_in_accessible_catalog"}}' };
+  reply(child().stdout, { method: "error", params: { error, willRetry: false } });
+  reply(child().stdout, { method: "turn/completed", params: { turn: { status: "failed", error } } });
+  expect(events.filter((e) => e.type === "status" && e.state === "error")).toEqual([
+    { type: "status", state: "error", message: "O modelo escolhido não está disponível para esta conta. Selecione Padrão ou outro modelo no seletor do Chat." },
+  ]);
+});
+it("troca o padrão rejeitado antes de executar ferramentas e mantém acesso e esforço", async () => {
+  session.setPermissionMode("plan");
+  session.setEffort("ultra");
+  session.send("olá");
+  await tick();
+  expect(child().sent.find((m: any) => m.method === "turn/start").params).toMatchObject({
+    model: "account-default", effort: "ultra", approvalPolicy: "never", sandboxPolicy: { type: "readOnly" },
+  });
+  session.setPermissionMode("bypassPermissions");
+  const error = { message: '{"error":{"code":"model_not_found"}}' };
+  reply(child().stdout, { method: "error", params: { error } });
+  reply(child().stdout, { method: "turn/completed", params: { turn: { status: "failed", error } } });
+  await tick();
+  const turns = child().sent.filter((m: any) => m.method === "turn/start");
+  expect(turns.map((turn: any) => turn.params.model)).toEqual(["account-default", "alternative-model"]);
+  expect(turns[1].params.sandboxPolicy.type).toBe("readOnly");
+  expect(events.filter((event) => event.type === "user")).toHaveLength(1);
+  reply(child().stdout, { method: "item/agentMessage/delta", params: { delta: "Oi!" } });
+  expect(events).toContainEqual({ type: "delta", kind: "text", text: "Oi!" });
 });
 it("aprovação de comando: permitir responde accept e mostra o cartão", async () => {
   session.send("rode os testes");

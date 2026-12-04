@@ -22,6 +22,15 @@ vi.mock("../src/renderer/Editors", async () => {
   };
 });
 import App from "../src/renderer/App";
+it("abre o Cliente HTTP sem manter a visão de tarefas selecionada", async () => {
+  setup();
+  await screen.findByText("Projeto real");
+  fireEvent.click(screen.getByRole("tab", { name: "Cliente HTTP" }));
+  expect(await screen.findByRole("region", { name: "Cliente HTTP" })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "Cliente HTTP" }).getAttribute("aria-selected")).toBe("true");
+  fireEvent.click(screen.getByRole("tab", { name: "Visão geral das tarefas" }));
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Cliente HTTP" })).toBeNull());
+});
 const snapshot: Snapshot = {
   projects: [{ id: "p", name: "Projeto real", path: "/repo", remotes: ["origin"] }],
   tasks: [],
@@ -688,9 +697,41 @@ it("redimensiona navegação e oculta inspetor", async () => {
   const separator = screen.getByRole("separator", { name: "Largura da navegação" });
   fireEvent.keyDown(separator, { key: "ArrowRight" });
   expect(separator.getAttribute("aria-valuenow")).toBe("280");
+  expect(screen.queryByRole("complementary", { name: "Inspetor da tarefa" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Mostrar inspetor" }));
+  expect(screen.getByRole("complementary", { name: "Inspetor da tarefa" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Ocultar inspetor" }));
   expect(screen.queryByRole("complementary", { name: "Inspetor da tarefa" })).toBeNull();
   expect(screen.getByRole("button", { name: "Mostrar inspetor" })).toBeTruthy();
+});
+
+it("restaura só a aba ativa de uma bancada antiga e abre as ferramentas separadamente", async () => {
+  const item = { ...editableTask, id: "review-layout", branch: "golfinho/review-layout", title: "Validar layout" };
+  localStorage.setItem(`golfinho.task.${item.id}.tab`, "Chat");
+  localStorage.setItem(`golfinho.task.${item.id}.layout`, JSON.stringify({ second: "Diff", dock: true, dir: "right" }));
+  const request = setup([item]);
+  const openTask = () => fireEvent.click(screen.getByRole("button", { name: item.title }));
+  await screen.findByRole("button", { name: item.title });
+  openTask();
+  const region = () => within(screen.getByRole("region", { name: "Tarefa golfinho/review-layout" }));
+  expect(region().queryByRole("button", { name: "Bancada" })).toBeNull();
+  expect(region().queryByRole("separator", { name: "Divisão entre painéis" })).toBeNull();
+  expect(region().queryByText("Terminal conectado")).toBeNull();
+  await region().findByPlaceholderText(/Mensagem para Codex/);
+  expect(region().queryByRole("button", { name: "Carregar diff" })).toBeNull();
+  fireEvent.click(region().getByRole("button", { name: "Diff" }));
+  fireEvent.click(region().getByRole("button", { name: "Carregar diff" }));
+  await region().findByText("Nenhuma alteração encontrada nesta branch.");
+  expect(request).toHaveBeenCalledWith({ action: "review", taskId: item.id });
+  fireEvent.click(region().getByRole("button", { name: "Terminal inferior" }));
+  expect(region().getAllByText("Terminal conectado")).toHaveLength(1);
+  fireEvent.click(region().getByRole("button", { name: "Fechar terminal inferior" }));
+  fireEvent.click(screen.getByRole("button", { name: "Fechar aba golfinho/review-layout" }));
+  openTask();
+  expect(region().queryByText("Terminal conectado")).toBeNull();
+  expect(region().getByRole("button", { name: "Diff" }).getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(region().getByRole("button", { name: "Terminal" }));
+  expect(region().getAllByText("Terminal conectado")).toHaveLength(1);
 });
 
 it("mostra o consumo em cards no painel, sem o painel lateral da tarefa", async () => {
@@ -703,6 +744,24 @@ it("mostra o consumo em cards no painel, sem o painel lateral da tarefa", async 
     expect(request).toHaveBeenCalledWith({ action: "quota", provider, refresh: true });
   const cards = [...document.querySelectorAll(".usage-card strong")].map((n) => n.textContent);
   expect(cards).toEqual(["Codex", "Claude Code", "Antigravity"]);
+});
+
+it("identifica a conta da CLI e só sai depois de confirmar", async () => {
+  const request = setup();
+  const usual = request.getMockImplementation()!;
+  const quota = { provider: "codex", available: true, plan: "plus", groups: [], error: "" };
+  request.mockImplementation(async (r) => r.action === "quota" && r.provider === "codex"
+    ? { ...quota, account: "pessoa@exemplo.test", auth: "signedIn" }
+    : r.action === "cliLogout" ? { ...quota, auth: "signedOut" } : usual(r));
+  fireEvent.click(await screen.findByRole("tab", { name: "Painel de consumo" }));
+  await screen.findByText("pessoa@exemplo.test");
+  fireEvent.click(screen.getByRole("button", { name: "Sair da conta" }));
+  await answer(false);
+  expect(request).not.toHaveBeenCalledWith({ action: "cliLogout", provider: "codex" });
+  fireEvent.click(screen.getByRole("button", { name: "Sair da conta" }));
+  await answer(true);
+  expect(request).toHaveBeenCalledWith({ action: "cliLogout", provider: "codex" });
+  expect(await screen.findByText("Sem conta conectada")).toBeTruthy();
 });
 
 it("destaca o que a tarefa alterou na árvore", async () => {

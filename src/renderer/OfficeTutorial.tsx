@@ -108,6 +108,7 @@ export function OfficeTutorial({
     setSaving(true);
     try {
       await saveSettings({ enabled: false, tutorial: true });
+      onSaved?.();
     } catch (e) {
       setError((e as Error).message);
       setSaving(false);
@@ -123,6 +124,7 @@ export function OfficeTutorial({
       await request({ action: "officeSaveLayout", projectId, layout });
       if (editing) return onSaved?.();
       await saveSettings({ enabled: true, tutorial: true });
+      onSaved?.();
     } catch (e) {
       setError((e as Error).message);
       setSaving(false);

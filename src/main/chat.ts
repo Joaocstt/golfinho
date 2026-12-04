@@ -21,6 +21,7 @@ import type {
 } from "../shared/contracts";
 import type { ChatImage } from "./chatImages";
 import { CodexChatSession } from "./codexChat";
+import { isClaudeEffort } from "../shared/permissionModes";
 import { AntigravityChatSession } from "./antigravityChat";
 import { withHandoff } from "./handoff";
 import { MEMORY_SERVER, type McpEndpoint } from "./memory";
@@ -108,9 +109,9 @@ interface Pending {
 export interface ChatOptions {
   resume?: string | null;
   model?: string | null;
-  /** Modo de permissão do Claude; ausente = "default". */
+  /** Modo de permissão do chat; ausente = "default". */
   permissionMode?: ChatPermissionMode | null;
-  /** Esforço do Claude; ausente = padrão do modelo. */
+  /** Esforço; ausente = padrão do modelo. */
   effort?: ChatEffort | null;
   onSession?: (id: string) => void;
   // Servidor MCP da memória do projeto; null quando a memória está desligada ou indisponível.
@@ -290,7 +291,7 @@ export class ChatSession {
   // Esforço ao vivo, pela camada de configurações da sessão; null volta ao padrão do modelo.
   setEffort(effort: ChatEffort | null) {
     this.options.effort = effort;
-    void this.running?.applyFlagSettings({ effortLevel: effort }).catch(() => undefined);
+    void this.running?.applyFlagSettings({ effortLevel: effort && isClaudeEffort(effort) ? effort : null }).catch(() => undefined);
   }
   stop() {
     this.closed = true;
@@ -314,7 +315,7 @@ export class ChatSession {
         cwd: this.cwd,
         resume: this.options.resume ?? undefined,
         model: this.options.model ?? undefined,
-        ...(this.options.effort ? { effort: this.options.effort } : {}),
+        ...(this.options.effort && isClaudeEffort(this.options.effort) ? { effort: this.options.effort } : {}),
         ...(() => {
           const mcpServers: Record<string, { type: "http"; url: string; headers: Record<string, string> }> = {};
           if (this.options.mcp) {
@@ -478,7 +479,7 @@ export interface ChatBackend {
   stop(): void;
   // Compactação nativa, quando a CLI tem uma. Sem ela, a conversa precisa ser refeita.
   compact?(): Promise<void>;
-  // Modo de permissão ao vivo; só o Claude tem.
+  // Claude aplica imediatamente e Codex aplica no próximo turno.
   setPermissionMode?(mode: ChatPermissionMode): void;
   setEffort?(effort: ChatEffort | null): void;
   setModel?(model: string | null): void;

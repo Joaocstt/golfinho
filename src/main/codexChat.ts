@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import type { ChatEvent } from "../shared/contracts";
+import type { ChatEffort, ChatEvent, ChatModelOption, ChatPermissionMode } from "../shared/contracts";
 import { codexMcpArgs, codexSshMcpArgs, executablePath } from "./agents";
 import { MEMORY_TOKEN_ENV } from "./memory";
 import { SSH_TOKEN_ENV } from "./sshMcpTypes";
@@ -19,11 +19,29 @@ interface Approval {
   requestId: number | string;
   method: string;
 }
+interface CatalogModel {
+  model: string;
+  displayName?: string;
+  description?: string;
+  hidden?: boolean;
+  isDefault?: boolean;
+  defaultReasoningEffort?: string;
+  supportedReasoningEfforts?: { reasoningEffort: string }[];
+}
+function codexAccess(mode: ChatPermissionMode | null | undefined) {
+  if (mode === "plan") return { sandbox: "read-only", sandboxPolicy: { type: "readOnly", networkAccess: false }, approvalPolicy: "never" };
+  if (mode === "bypassPermissions") return { sandbox: "danger-full-access", sandboxPolicy: { type: "dangerFullAccess" }, approvalPolicy: "never" };
+  return { sandbox: "workspace-write", sandboxPolicy: { type: "workspaceWrite", networkAccess: false }, approvalPolicy: "on-request" };
+}
+const modelUnavailable = (message: string) => /model_not_found|model_not_in_accessible_catalog/.test(message);
+type TurnInput = { text: string; images: ChatImage[] };
+type TurnSettings = Pick<ChatOptions, "model" | "effort" | "permissionMode">;
 // Uma conversa da Codex por tarefa, falando com `codex app-server` por JSON linha a linha.
 // Os formatos seguem o schema gerado pela própria CLI (codex app-server generate-json-schema).
 export class CodexChatSession implements ChatBackend {
   private child: ChildProcessWithoutNullStreams | null = null;
   private starting: Promise<void> | null = null;
+  private connecting: Promise<void> | null = null;
   private threadId: string | null = null;
   private nextId = 1;
   private calls = new Map<number, Waiting>();
@@ -31,8 +49,13 @@ export class CodexChatSession implements ChatBackend {
   private buffer = "";
   private turnActive = false;
   private turnId: string | null = null;
+  private defaultModel: string | undefined;
+  private models: CatalogModel[] = [];
+  private rejectedModels = new Set<string>();
+  private turnError: string | undefined;
+  private currentTurn: { input: TurnInput; settings: TurnSettings; model?: string; receivedOutput: boolean } | undefined;
   private interrupted = false;
-  private queue: { text: string; images: ChatImage[] }[] = [];
+  private queue: TurnInput[] = [];
   private closed = false;
   constructor(
     private readonly cwd: string,
@@ -43,6 +66,24 @@ export class CodexChatSession implements ChatBackend {
   // O modelo vai em cada turno, então a troca vale a partir da próxima mensagem, sem fechar a conversa.
   setModel(model: string | null) {
     this.options.model = model;
+  }
+  setEffort(effort: ChatEffort | null) {
+    this.options.effort = effort;
+  }
+  setPermissionMode(mode: ChatPermissionMode) {
+    this.options.permissionMode = mode;
+  }
+  async catalog(): Promise<ChatModelOption[]> {
+    await this.connect();
+    const options = this.models.map((entry) => ({
+      value: entry.model,
+      label: entry.displayName || entry.model,
+      description: entry.description,
+      recommended: entry.model === this.defaultModel,
+      efforts: entry.supportedReasoningEfforts?.map((option) => option.reasoningEffort) ?? [],
+    }));
+    const recommended = options.find((entry) => entry.value === this.defaultModel);
+    return [{ ...recommended, value: "", label: recommended ? `Padrão (${recommended.label})` : "Padrão" }, ...options];
   }
   send(text: string, images: ChatImage[] = [], wire: string = text) {
     this.emit({ type: "user", text, ...(images.length ? { images: images.map((image) => image.path) } : {}) });
@@ -88,31 +129,68 @@ export class CodexChatSession implements ChatBackend {
     this.child?.kill();
     this.child = null;
   }
-  private async runTurn({ text, images }: { text: string; images: ChatImage[] }) {
+  private async runTurn(input: TurnInput, settings: TurnSettings = {
+    model: this.options.model,
+    effort: this.options.effort,
+    permissionMode: this.options.permissionMode,
+  }) {
+    const { text, images } = input;
     this.turnActive = true;
+    this.turnError = undefined;
     this.emit({ type: "status", state: "running" });
     try {
       await this.start();
+      if (this.closed) return;
+      const model = settings.model ?? this.defaultModel;
+      const turn = { input, settings, model, receivedOutput: false };
+      this.currentTurn = turn;
+      const options = this.models.find((entry) => entry.model === model);
+      const requestedEffort = settings.effort;
+      const effort = requestedEffort && (!options?.supportedReasoningEfforts ||
+        options.supportedReasoningEfforts.some((entry) => entry.reasoningEffort === requestedEffort))
+        ? requestedEffort : options?.defaultReasoningEffort;
+      const { approvalPolicy, sandboxPolicy } = codexAccess(settings.permissionMode);
       const started = await this.request("turn/start", {
         threadId: this.threadId,
         cwd: this.workDir,
-        model: this.options.model ?? undefined,
+        model,
+        effort,
+        approvalPolicy,
+        sandboxPolicy,
         // A Codex lê a imagem do disco pelo caminho; o texto vem depois, como no chat do Claude.
         input: [
           ...images.map((image) => ({ type: "localImage", path: this.wsl ? linuxArg(image.path) : image.path })),
           ...(text ? [{ type: "text", text }] : []),
         ],
       });
+      if (this.currentTurn !== turn) return;
       this.turnId = started.turn?.id ?? null;
       if (this.interrupted) this.sendInterrupt();
     } catch (error) {
+      const message = (error as Error).message;
+      if (this.retryDefault(message)) return;
       this.turnActive = false;
-      this.emit({ type: "status", state: "error", message: (error as Error).message });
+      this.currentTurn = undefined;
+      if (!this.closed) this.reportTurnError(message);
     }
   }
   private start(): Promise<void> {
-    if (!this.starting) this.starting = this.launch();
+    if (!this.starting) this.starting = this.startThread();
     return this.starting;
+  }
+  private connect(): Promise<void> {
+    if (!this.connecting) this.connecting = this.launch();
+    return this.connecting;
+  }
+  private retryDefault(message: string) {
+    const turn = this.currentTurn;
+    if (!turn || turn.settings.model || !turn.model || turn.receivedOutput || this.interrupted || this.closed || !modelUnavailable(message)) return false;
+    this.rejectedModels.add(turn.model);
+    const next = this.models.find((entry) => !this.rejectedModels.has(entry.model));
+    if (!next) return false;
+    this.defaultModel = next.model;
+    void this.runTurn(turn.input, turn.settings);
+    return true;
   }
   // Projeto no WSL: a Codex roda dentro da distro e recebe a pasta pelo caminho Linux.
   private get wsl() {
@@ -158,10 +236,32 @@ export class CodexChatSession implements ChatBackend {
     });
     await this.request("initialize", {
       clientInfo: { name: "golfinho", title: "Golfinho", version: CLIENT_VERSION },
-    });
+    }, 8000);
     this.write({ method: "initialized" });
+    // O padrão do catálogo da conta pode ser diferente do modelo no config.toml.
+    // Se a CLI não oferece catálogo, mantém o fallback nativo dela.
+    const seenCursors = new Set<string>();
+    const models = new Map<string, CatalogModel>();
+    let cursor: string | undefined;
+    do {
+      const page = await this.request("model/list", { limit: 100, cursor }, 3000).catch(() => null);
+      if (!Array.isArray(page?.data)) break;
+      for (const item of page.data as CatalogModel[]) {
+        if (item && !item.hidden && typeof item.model === "string" && item.model) models.set(item.model, item);
+      }
+      cursor = typeof page.nextCursor === "string" ? page.nextCursor : undefined;
+      if (!cursor || seenCursors.has(cursor)) break;
+      seenCursors.add(cursor);
+    } while (cursor);
+    this.models = [...models.values()];
+    this.defaultModel = (this.models.find((item) => item.isDefault) ?? this.models[0])?.model;
+  }
+  private async startThread() {
+    await this.connect();
     // Com uma conversa salva, a thread é retomada; se ela não existir mais, abre outra.
-    const params = { cwd: this.workDir, approvalPolicy: "on-request", sandbox: "workspace-write" };
+    const { approvalPolicy, sandbox } = codexAccess(this.options.permissionMode);
+    const params = { cwd: this.workDir, approvalPolicy, sandbox,
+      model: this.options.model ?? this.defaultModel };
     let started: Json;
     if (this.options.resume) {
       try {
@@ -176,17 +276,33 @@ export class CodexChatSession implements ChatBackend {
   private die(message: string) {
     this.child = null;
     this.starting = null;
+    this.connecting = null;
     this.turnActive = false;
+    this.currentTurn = undefined;
     for (const waiting of this.calls.values()) waiting.reject(new Error(message));
     this.calls.clear();
     if (!this.closed) this.emit({ type: "status", state: "error", message });
   }
-  private request(method: string, params: Json): Promise<Json> {
+  private request(method: string, params: Json, timeoutMs?: number): Promise<Json> {
     const id = this.nextId++;
-    return new Promise<Json>((resolve, reject) => {
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const result = new Promise<Json>((resolve, reject) => {
       this.calls.set(id, { resolve, reject });
+      if (timeoutMs) timeout = setTimeout(() => {
+        this.calls.delete(id);
+        reject(new Error(`A Codex não respondeu a ${method}.`));
+      }, timeoutMs);
       this.write({ id, method, params });
     });
+    return timeoutMs ? result.finally(() => clearTimeout(timeout)) : result;
+  }
+  private reportTurnError(raw: string) {
+    const message = modelUnavailable(raw)
+      ? "O modelo escolhido não está disponível para esta conta. Selecione Padrão ou outro modelo no seletor do Chat."
+      : raw;
+    if (message === this.turnError) return;
+    this.turnError = message;
+    this.emit({ type: "status", state: "error", message });
   }
   private write(message: Json) {
     this.child?.stdin.write(JSON.stringify(message) + "\n");
@@ -219,6 +335,7 @@ export class CodexChatSession implements ChatBackend {
     }
   }
   private serverRequest(requestId: number | string, method: string, params: Json) {
+    if (this.currentTurn) this.currentTurn.receivedOutput = true;
     if (method === "item/commandExecution/requestApproval" || method === "item/fileChange/requestApproval") {
       const id = randomUUID();
       const isCommand = method === "item/commandExecution/requestApproval";
@@ -249,14 +366,22 @@ export class CodexChatSession implements ChatBackend {
       });
       return;
     }
-    if (method === "item/started") {
+    if (method === "item/agentMessage/delta" && typeof params.delta === "string") {
+      if (this.currentTurn) this.currentTurn.receivedOutput = true;
+      this.emit({ type: "delta", kind: "text", text: params.delta });
+    } else if (method === "item/reasoning/summaryTextDelta" && typeof params.delta === "string") {
+      if (this.currentTurn) this.currentTurn.receivedOutput = true;
+      this.emit({ type: "delta", kind: "thinking", text: params.delta });
+    } else if (method === "item/started") {
       const item = params.item ?? {};
+      if (this.currentTurn && item.type !== "userMessage") this.currentTurn.receivedOutput = true;
       if (item.type === "commandExecution") {
         const id = typeof item.id === "string" && item.id ? item.id : undefined;
         this.emit({ type: "assistant", blocks: [{ kind: "tool", ...(id ? { id } : {}), name: "Comando", summary: String(item.command ?? "") }] });
       }
     } else if (method === "item/completed") {
       const item = params.item ?? {};
+      if (this.currentTurn && item.type !== "userMessage") this.currentTurn.receivedOutput = true;
       if (item.type === "agentMessage" && item.text)
         this.emit({ type: "assistant", blocks: [{ kind: "text", text: String(item.text) }] });
       else if (item.type === "commandExecution") {
@@ -279,21 +404,43 @@ export class CodexChatSession implements ChatBackend {
       this.turnId = null;
       const status = params.turn?.status;
       if (this.interrupted || status === "interrupted") {
+        this.currentTurn = undefined;
         this.interrupted = false;
         this.queue.length = 0;
         this.emit({ type: "status", state: "idle", message: "Interrompido." });
         return;
       }
       if (status === "failed") {
-        this.emit({ type: "status", state: "error", message: params.turn?.error?.message ?? "O turno falhou." });
+        const message = params.turn?.error?.message ?? "O turno falhou.";
+        if (this.retryDefault(message)) return;
+        this.currentTurn = undefined;
+        this.reportTurnError(message);
         this.queue.length = 0;
         return;
       }
+      this.currentTurn = undefined;
       const next = this.queue.shift();
       if (next !== undefined) void this.runTurn(next);
       else this.emit({ type: "status", state: "idle" });
     } else if (method === "error") {
-      this.emit({ type: "status", state: "error", message: String(params.error?.message ?? params.message ?? "Erro da Codex.") });
+      const message = String(params.error?.message ?? params.message ?? "Erro da Codex.");
+      if (!params.willRetry && !(modelUnavailable(message) && this.currentTurn && !this.currentTurn.settings.model && !this.currentTurn.receivedOutput))
+        this.reportTurnError(message);
     }
   }
+}
+
+const modelCatalogs = new Map<string, { expires: number; result: Promise<ChatModelOption[]> }>();
+export function clearCodexModelCatalogs() {
+  modelCatalogs.clear();
+}
+export function codexModels(cwd: string, executable: string, refresh = false): Promise<ChatModelOption[]> {
+  const key = JSON.stringify([cwd, executable]);
+  const existing = modelCatalogs.get(key);
+  if (!refresh && existing && existing.expires > Date.now()) return existing.result;
+  for (const [oldKey, entry] of modelCatalogs) if (entry.expires <= Date.now()) modelCatalogs.delete(oldKey);
+  const probe = new CodexChatSession(cwd, executable, () => {});
+  const result = probe.catalog().catch(() => []).finally(() => probe.stop());
+  modelCatalogs.set(key, { expires: Date.now() + 60_000, result });
+  return result;
 }

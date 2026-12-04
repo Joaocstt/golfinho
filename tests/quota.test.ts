@@ -28,11 +28,12 @@ posixIt("lê as duas janelas do Codex classificando pela duração declarada", a
        case "$linha" in
          *'"id":1'*) echo '{"id":1,"result":{"codexHome":"/tmp"}}' ;;
          *rateLimits*) echo '{"id":2,"result":{"rateLimits":{"planType":"plus","primary":{"usedPercent":3,"windowDurationMins":300,"resetsAt":1792020481},"secondary":{"usedPercent":17,"windowDurationMins":10080,"resetsAt":1792501064}}}}' ;;
+         *account/read*) echo '{"id":3,"result":{"account":{"type":"chatgpt","email":"pessoa@exemplo.com","planType":"plus"},"requiresOpenaiAuth":true}}' ;;
        esac
      done`,
   );
   const quota = await readQuota("codex", settings("codex", caminho));
-  expect(quota).toMatchObject({ provider: "codex", available: true, plan: "plus", error: "" });
+  expect(quota).toMatchObject({ provider: "codex", available: true, plan: "plus", account: "pessoa@exemplo.com", auth: "signedIn", error: "" });
   expect(quota.groups[0].windows).toEqual([
     { window: "5h", usedPercent: 3, resetsAt: new Date(1792020481000).toISOString() },
     { window: "weekly", usedPercent: 17, resetsAt: new Date(1792501064000).toISOString() },
@@ -46,11 +47,13 @@ posixIt("ignora janelas do Codex cuja duração não é de 5 h nem semanal", asy
        case "$linha" in
          *'"id":1'*) echo '{"id":1,"result":{}}' ;;
          *rateLimits*) echo '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":9,"windowDurationMins":60}}}}' ;;
+         *account/read*) echo '{"id":3,"result":{"account":null,"requiresOpenaiAuth":true}}' ;;
        esac
      done`,
   );
   const quota = await readQuota("codex", settings("codex", caminho));
   expect(quota.available).toBe(false);
+  expect(quota.auth).toBe("signedOut");
   expect(quota.error).toMatch(/5 h ou semanal/);
 });
 

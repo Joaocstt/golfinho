@@ -20,6 +20,7 @@ import type {
   ChatPermissionMode,
 } from "../shared/contracts";
 import { ftsQuery, searchableText } from "./memory";
+import type { HttpDiscoveredCollection } from "../shared/httpClient";
 
 const allowed: Record<Status, Status[]> = {
   draft: ["queued", "cancelled"],
@@ -49,6 +50,8 @@ export class Store {
       CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL REFERENCES tasks(id), sequence INTEGER NOT NULL, kind TEXT NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(task_id,sequence));
       CREATE TABLE IF NOT EXISTS checks(id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id), body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS http_history(id INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL, body TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS http_discovered_collections(project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS secrets(id TEXT PRIMARY KEY, body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS chat_events(id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS memories(id TEXT PRIMARY KEY, project_id TEXT NOT NULL, body TEXT NOT NULL);
@@ -69,6 +72,27 @@ export class Store {
       this.db.exec("ROLLBACK");
       throw e;
     }
+  }
+  httpHistory(projectId: string): import("../shared/httpClient").HttpHistoryEntry[] {
+    return this.db.prepare("SELECT body FROM http_history WHERE project_id=? ORDER BY id DESC LIMIT 100")
+      .all(projectId).map(row => JSON.parse(String(row.body)));
+  }
+  addHttpHistory(entry: import("../shared/httpClient").HttpHistoryEntry) {
+    this.atomic(() => {
+      this.db.prepare("INSERT INTO http_history(project_id,body) VALUES(?,?)").run(entry.projectId, JSON.stringify(entry));
+      this.db.prepare("DELETE FROM http_history WHERE project_id=? AND id NOT IN (SELECT id FROM http_history WHERE project_id=? ORDER BY id DESC LIMIT 100)").run(entry.projectId, entry.projectId);
+    });
+  }
+  clearHttpHistory(projectId: string) {
+    this.db.prepare("DELETE FROM http_history WHERE project_id=?").run(projectId);
+  }
+  httpDiscoveredCollection(projectId: string): HttpDiscoveredCollection | null {
+    const row = this.db.prepare("SELECT body FROM http_discovered_collections WHERE project_id=?").get(projectId);
+    return row ? JSON.parse(String(row.body)) as HttpDiscoveredCollection : null;
+  }
+  saveHttpDiscoveredCollection(projectId: string, collection: HttpDiscoveredCollection) {
+    this.db.prepare(`INSERT INTO http_discovered_collections(project_id,body) VALUES (?,?)
+      ON CONFLICT(project_id) DO UPDATE SET body=excluded.body`).run(projectId, JSON.stringify(collection));
   }
   projects(): Project[] {
     return this.db
@@ -92,6 +116,7 @@ export class Store {
   removeProject(id: string) {
     this.db.prepare("DELETE FROM offices WHERE project_id = ?").run(id);
     this.db.prepare("DELETE FROM projects WHERE id = ?").run(id);
+    this.clearHttpHistory(id);
   }
   // Escritório do projeto: a sala, a equipe e o histórico de conversas e entregas, num JSON só.
   office(projectId: string): unknown {

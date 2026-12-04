@@ -10493,3 +10493,11 @@ select {
   outline-offset: 4px;
   background: color-mix(in srgb, var(--chat-accent) 10%, transparent);
 }
+.side-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #5eead4;
+  font-size: inherit;
+  text-decoration: underline;
+}

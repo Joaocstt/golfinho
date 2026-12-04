@@ -22,6 +22,17 @@ const menuItem=(name:string)=>{openMenu();return screen.getByRole('button',{name
 beforeEach(()=>{mock.instances.length=0;mock.searches.length=0;localStorage.clear();vi.stubGlobal('ResizeObserver',class{observe(){}disconnect(){}});request=vi.fn(async(r:Request)=>r.action==='terminal'?{data:'histórico',nextOffset:9}:(r as any).action==='readClipboard'?'conteúdo colado':null);window.golfinho={request,getPathForFile:()=>'',update:{status:async()=>({state:'unsupported'}),check:async()=>{},download:async()=>{},install:async()=>{},subscribe:()=>()=>{}},youtube:{show:async()=>{},hide:async()=>{},command:async()=>{},subscribe:()=>()=>{}},subscribe:fn=>{signal=fn;return()=>{};}};});
 afterEach(()=>{cleanup();vi.unstubAllGlobals();vi.clearAllMocks();});
 const terminal=()=>mock.instances.at(-1);const search=()=>mock.searches.at(-1);
+it("explica a falta de histórico e libera o atalho para o shell até chegar saída", async () => {
+  request.mockImplementation(async (r: Request) => r.action === "terminal" ? { data: "", nextOffset: 0 } : null);
+  const openShell = vi.fn();
+  render(<TerminalPane {...props} status="completed" active={false} onOpenShell={openShell} />);
+  expect(await screen.findByText("Nenhuma saída do agente registrada.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Abrir Shell" }));
+  expect(openShell).toHaveBeenCalledOnce();
+  act(() => signal({ kind: "terminal", taskId: props.taskId, data: "saída", offset: 0 }));
+  expect(screen.queryByText("Nenhuma saída do agente registrada.")).toBeNull();
+  expect(terminal().write).toHaveBeenCalledWith("saída", expect.any(Function));
+});
 it('leva o foco para a CLI quando a fila termina de preparar o terminal',async()=>{
  const rendered=render(<TerminalPane {...props} active={false}/>);
  await waitFor(()=>expect(terminal().write).toHaveBeenCalledWith('histórico',expect.any(Function)));

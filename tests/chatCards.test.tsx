@@ -198,12 +198,23 @@ it("troca o modo de permissão pelo menu do chat", async () => {
   expect(screen.queryByRole("menu")).toBeNull();
 });
 
-it("o seletor de permissões só aparece no Claude", async () => {
+it("mostra catálogo, esforço anunciado e acesso do Codex", async () => {
   cleanup();
-  window.golfinho = { request: vi.fn(async () => []), subscribe: () => () => {} } as unknown as typeof window.golfinho;
+  const request = vi.fn(async (r: { action: string }) => r.action === "chatModels" ? [
+    { value: "", label: "Padrão (Modelo da conta)", efforts: ["low", "ultra"] },
+    { value: "account-model", label: "Modelo da conta", efforts: ["low", "ultra"] },
+  ] : []);
+  window.golfinho = { request, subscribe: () => () => {} } as unknown as typeof window.golfinho;
   render(<ChatPane taskId="t" provider="codex" draft="" onDraftChange={() => {}} onError={() => {}} />);
-  await screen.findByLabelText("Modelo do chat");
-  expect(screen.queryByLabelText("Permissões do chat")).toBeNull();
+  fireEvent.click(await screen.findByLabelText("Esforço do Codex"));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Ultra" }));
+  expect(request).toHaveBeenCalledWith({ action: "setChatEffort", taskId: "t", effort: "ultra" });
+  fireEvent.click(screen.getByLabelText("Modelo do chat"));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Modelo da conta" }));
+  expect(request).toHaveBeenCalledWith({ action: "setChatModel", taskId: "t", model: "account-model" });
+  fireEvent.click(screen.getByLabelText("Permissões do chat"));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /Somente leitura/ }));
+  expect(request).toHaveBeenCalledWith({ action: "setChatPermissionMode", taskId: "t", mode: "plan" });
 });
 
 it("menu de modelos como no Claude: versões, número, esforço e mais modelos", async () => {

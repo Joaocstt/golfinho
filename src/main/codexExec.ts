@@ -11,6 +11,7 @@ export interface CodexExecOptions {
   cwd: string;
   executable: string | undefined;
   model?: string;
+  lowEffort?: boolean;
   web: boolean;
   signal: AbortSignal;
   /** Ferramenta usada, no mesmo formato do Claude: nome, entrada e um resumo cru. */
@@ -19,7 +20,7 @@ export interface CodexExecOptions {
   onText?: (text: string) => void;
 }
 
-export function codexExecArgs(cwd: string, o: { model?: string; web: boolean }): string[] {
+export function codexExecArgs(cwd: string, o: Pick<CodexExecOptions, "model" | "web" | "lowEffort">): string[] {
   return [
     "exec",
     "--json",
@@ -33,6 +34,7 @@ export function codexExecArgs(cwd: string, o: { model?: string; web: boolean }):
     'approval_policy="never"',
     "-c",
     `web_search=${o.web ? '"live"' : '"disabled"'}`,
+    ...(o.lowEffort ? ["-c", 'model_reasoning_effort="low"'] : []),
     ...(o.model ? ["-m", o.model] : []),
     "-C",
     cwd,

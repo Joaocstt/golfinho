@@ -12,10 +12,23 @@ export const PERMISSION_LABELS = Object.fromEntries(PERMISSION_MODES.map((m) => 
   string
 >;
 // Esforço do Claude, do menor para o maior.
-export const EFFORT_LABELS: Record<ChatEffort, string> = {
+export const CODEX_PERMISSION_MODES: typeof PERMISSION_MODES = [
+  { value: "default", label: "Acesso ao projeto", hint: "Permite trabalhar no projeto e pede aprovação para sair do sandbox." },
+  { value: "plan", label: "Somente leitura", hint: "Pode consultar arquivos. Edições e elevações ficam bloqueadas." },
+  { value: "bypassPermissions", label: "Acesso total", hint: "Permite comandos fora do projeto e acesso à rede sem pedir aprovação." },
+];
+const EFFORT_LABELS: Readonly<Record<ChatEffort, string>> = Object.freeze({
+  none: "Nenhum",
+  minimal: "Mínimo",
   low: "Baixo",
   medium: "Médio",
   high: "Alto",
   xhigh: "Muito alto",
   max: "Máximo",
-};
+  ultra: "Ultra",
+});
+export const effortLabel = (effort: ChatEffort) => Object.hasOwn(EFFORT_LABELS, effort) ? EFFORT_LABELS[effort] : effort;
+const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export function isClaudeEffort(effort: ChatEffort): effort is (typeof CLAUDE_EFFORTS)[number] {
+  return CLAUDE_EFFORTS.some((level) => level === effort);
+}

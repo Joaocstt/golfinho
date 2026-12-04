@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { HttpClient } from "./httpClient";
+import { discoverHttpEndpoints } from "./httpEndpointDiscovery";
 import type { Store } from "./store";
 import type { GitService } from "./git";
 import type { Coordinator } from "./coordinator";
@@ -7,6 +9,7 @@ import { agentInfo, invocation } from "./agents";
 import { interactiveShell } from "./shellCommand";
 import type { ChatManager } from "./chat";
 import { claudeCommands, claudeModels } from "./chat";
+import { clearCodexModelCatalogs, codexModels } from "./codexChat";
 import type { ChatImage } from "./chatImages";
 import { checkoutOf, requireCheckout } from "./checkout";
 import type { Shells } from "./shells";
@@ -18,7 +21,7 @@ import { findSubprojects, folderFingerprint, folderReview, isFolderProject, isFo
 import { remoteList, remoteRead, remoteRoots, remoteStat, remoteWrite, sshArgs, sshEnv } from "./ssh";
 import { sshPromptNote, type SshMcpLink } from "./sshMcpTypes";
 import type { Vault } from "./vault";
-import { readQuota } from "./quota";
+import { logoutCli, readQuota } from "./quota";
 import { buildHandoff, clip, withHandoff } from "./handoff";
 import { prepareMemory, taskDigest, titleFrom, type MemoryLink } from "./memory";
 import type { Office } from "./office";
@@ -33,7 +36,7 @@ import type {
   WslAgents,
   Task,
 } from "../shared/contracts";
-import { EFFORT_LABELS, PERMISSION_LABELS } from "../shared/permissionModes";
+import { CODEX_PERMISSION_MODES, effortLabel, isClaudeEffort, PERMISSION_LABELS } from "../shared/permissionModes";
 // O chat cita arquivos pelo caminho absoluto; o leitor da árvore só aceita caminhos relativos.
 // Fora da pasta o resultado começa com "..", e a leitura recusa.
 async function insideRoot(root: string, path: string) {
@@ -53,6 +56,12 @@ const STATUS_LABELS: Partial<Record<Task["status"], string>> = {
   cancelled: "cancelada",
 };
 export class Service {
+  private httpClient = new HttpClient();
+  private httpDiscoveries = new Map<string, { projectId: string; control: AbortController }>();
+  cancelHttpRequests() {
+    this.httpClient.cancelAll();
+    for (const discovery of this.httpDiscoveries.values()) discovery.control.abort();
+  }
   constructor(
     private store: Store,
     private git: GitService,
@@ -201,14 +210,14 @@ export class Service {
     const current = this.quotaRunning.get(provider);
     if (current) return current;
     const running = readQuota(provider, this.store.settings()).then((value) => {
-      this.quotas.set(provider, { at: Date.now(), value });
+      if (this.quotaRunning.get(provider) === running) this.quotas.set(provider, { at: Date.now(), value });
       return value;
     });
     this.quotaRunning.set(provider, running);
     try {
       return await running;
     } finally {
-      this.quotaRunning.delete(provider);
+      if (this.quotaRunning.get(provider) === running) this.quotaRunning.delete(provider);
     }
   }
   // Mexer na árvore segue as regras de salvar arquivo: só na pasta da tarefa, com a branch
@@ -308,6 +317,48 @@ export class Service {
   }
   async request(r: Request): Promise<Response> {
     switch (r.action) {
+      case "httpSend": {
+        this.store.project(r.input.projectId);
+        const result = await this.httpClient.send(r.input);
+        // Persist only metadata: no authentication, headers, query secrets or request/response bodies.
+        const url = new URL(r.input.url);
+        url.search = "";
+        url.hash = "";
+        this.store.addHttpHistory({ id: r.input.id, projectId: r.input.projectId,
+          method: r.input.method, url: url.href, status: result.status,
+          durationMs: result.durationMs, createdAt: new Date().toISOString() });
+        return result;
+      }
+      case "httpCancel": this.httpClient.cancel(r.id); return null;
+      case "httpHistory": this.store.project(r.projectId); return this.store.httpHistory(r.projectId);
+      case "httpHistoryClear": this.store.project(r.projectId); this.store.clearHttpHistory(r.projectId); return null;
+      case "httpDiscoveredCollection":
+        this.store.project(r.projectId);
+        return this.store.httpDiscoveredCollection(r.projectId);
+      case "httpDiscoverEndpoints": {
+        const project = this.store.project(r.projectId);
+        if (this.httpDiscoveries.has(r.id) || [...this.httpDiscoveries.values()].some((item) => item.projectId === project.id))
+          throw new Error("Já existe uma análise em andamento para este projeto.");
+        const control = new AbortController();
+        this.httpDiscoveries.set(r.id, { projectId: project.id, control });
+        const timeout = AbortSignal.timeout(180_000);
+        const signal = AbortSignal.any([control.signal, timeout]);
+        try {
+          const discovery = await discoverHttpEndpoints(project.path, this.store.settings().executables.codex, signal);
+          signal.throwIfAborted();
+          if (!discovery.endpoints.length) return null;
+          const collection = { name: `Rotas · ${project.name}`, updatedAt: new Date().toISOString(), ...discovery };
+          this.store.saveHttpDiscoveredCollection(project.id, collection);
+          return collection;
+        } catch (error) {
+          if (control.signal.aborted) throw new Error("Análise cancelada.");
+          if (timeout.aborted) throw new Error("O Codex não concluiu a análise em 3 minutos. A coleção anterior foi preservada.");
+          throw error;
+        } finally {
+          this.httpDiscoveries.delete(r.id);
+        }
+      }
+      case "httpCancelDiscovery": this.httpDiscoveries.get(r.id)?.control.abort(); return null;
       case "readClipboard": {
         if (!this.clipboard) throw new Error("Clipboard indisponível neste ambiente.");
         const text = await this.clipboard.read(); if (Buffer.byteLength(text,"utf8") > 65536) throw new Error("Texto a colar excede 64 KiB. Cole em partes menores."); return text;
@@ -438,6 +489,17 @@ export class Service {
       }
       case "quota":
         return this.quota(r.provider, r.refresh === true);
+      case "cliLogout": {
+        await logoutCli(r.provider, this.store.settings());
+        this.quotas.delete(r.provider);
+        this.quotaRunning.delete(r.provider);
+        if (r.provider === "codex") clearCodexModelCatalogs();
+        for (const task of this.store.tasks()) {
+          if (task.provider === r.provider) this.chat?.stop(task.id);
+        }
+        this.changed();
+        return this.quota(r.provider, true);
+      }
       case "branches": {
         const project = this.store.project(r.projectId);
         if (isFolderProject(project)) return { current: "", branches: [] };
@@ -766,14 +828,14 @@ export class Service {
         // Terminal geral: não pertence a tarefa. Abre no projeto escolhido, ou na sua pasta pessoal.
         const shells = this.requireShells();
         const dir = r.projectId ? this.store.project(r.projectId).path : homedir();
-        // Login da CLI do Claude: o fluxo pede navegador e às vezes colar um código,
+        // O fluxo de login pede navegador e às vezes colar um código,
         // então roda num terminal de verdade em vez de por baixo dos panos.
         if (r.login) {
-          if (r.provider !== "claude") throw new Error("Trocar de conta só está disponível para o Claude.");
+          if (r.provider !== "claude" && r.provider !== "codex") throw new Error("Login indisponível para este agente.");
           const settings = this.store.settings();
-          if (!agentInfo(settings).find((a) => a.provider === "claude")?.available)
-            throw new Error("Claude Code não está instalado. Configure o caminho em Configurações.");
-          return shells.open("", homedir(), settings.executables.claude, ["auth", "login"]);
+          if (!agentInfo(settings).find((a) => a.provider === r.provider)?.available)
+            throw new Error("A CLI não está instalada. Configure o caminho em Configurações.");
+          return shells.open("", homedir(), settings.executables[r.provider], r.provider === "codex" ? ["login"] : ["auth", "login"]);
         }
         return this.openSession(shells, "", dir, r.provider);
       }
@@ -849,18 +911,21 @@ export class Service {
         return null;
       }
       case "setChatPermissionMode": {
-        // Vale na hora, mesmo com o agente trabalhando: a sessão aberta troca de modo.
+        const task = this.store.task(r.taskId);
+        const codexMode = CODEX_PERMISSION_MODES.find((mode) => mode.value === r.mode);
+        if (task.provider === "codex" && !codexMode) throw new Error("Modo de acesso indisponível no Codex.");
         this.store.setPermissionMode(r.taskId, r.mode);
         this.requireChat().setPermissionMode(r.taskId, r.mode);
-        this.store.note(r.taskId, `Permissões do chat: ${PERMISSION_LABELS[r.mode]}.`);
+        this.store.note(r.taskId, `Permissões do chat: ${task.provider === "codex" ? codexMode?.label : PERMISSION_LABELS[r.mode]}.`);
         this.changed();
         return null;
       }
       case "setChatEffort": {
-        // Como o modo de permissão: vale na hora, na sessão aberta.
+        const task = this.store.task(r.taskId);
+        if (task.provider === "claude" && r.effort && !isClaudeEffort(r.effort)) throw new Error("Esforço indisponível no Claude.");
         this.store.setEffort(r.taskId, r.effort);
         this.requireChat().setEffort(r.taskId, r.effort);
-        this.store.note(r.taskId, `Esforço do chat: ${r.effort ? EFFORT_LABELS[r.effort] : "padrão"}.`);
+        this.store.note(r.taskId, `Esforço do chat: ${r.effort ? effortLabel(r.effort) : "padrão"}.`);
         this.changed();
         return null;
       }
@@ -910,11 +975,11 @@ export class Service {
       case "chatSearch":
         return this.store.searchAllChats(r.query, { currentTaskId: r.taskId, limit: r.limit });
       case "chatModels": {
-        // Só o Claude informa a lista; os outros agentes ficam com a lista fixa da tela.
         const task = this.store.task(r.taskId);
-        if (task.provider !== "claude") return [];
+        if (task.provider === "antigravity") return [];
         const { root } = await this.treeRoot(r.taskId);
-        return claudeModels(root, this.store.settings().executables.claude);
+        const executables = this.store.settings().executables;
+        return task.provider === "codex" ? codexModels(root, executables.codex, r.refresh) : claudeModels(root, executables.claude);
       }
       case "chatCommands": {
         const task = this.store.task(r.taskId);

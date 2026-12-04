@@ -23,6 +23,7 @@ usando suas pastas próprias.
 - [Fluxo de uma tarefa](#fluxo-de-uma-tarefa)
 - [Funcionalidades](#funcionalidades)
 - [Terminal e chat](#terminal-e-chat)
+- [Cliente HTTP](#cliente-http)
 - [Escritório Global](#escritório-global)
 - [Memória do projeto](#memória-do-projeto)
 - [Agentes suportados](#agentes-suportados)
@@ -256,6 +257,28 @@ excluir uma tarefa em execução sem cancelá-la antes.
 - Senhas, quando usadas, ficam no cofre do sistema, via Electron `safeStorage`
   (libsecret/GNOME Keyring no Linux, Keychain no macOS, DPAPI no Windows). Nunca são
   gravadas em texto puro.
+
+## Cliente HTTP
+
+A aba **HTTP** abre um cliente de APIs integrado ao projeto. Escolha o projeto,
+informe a URL (por exemplo, `http://localhost:3000/api`) e clique em **Enviar**.
+
+- Métodos GET, POST, PUT, PATCH, DELETE, HEAD e OPTIONS.
+- Parâmetros de query e headers com opção de ativar ou desativar cada linha.
+- Corpo JSON ou texto para métodos diferentes de GET e HEAD. O JSON é validado
+  antes do envio e o Content-Type é adicionado quando não foi informado.
+- Autenticação Bearer ou Basic, além de headers personalizados.
+- Resposta com status, duração, tamanho, headers e corpo; JSON pode ser formatado.
+- Cancelamento e timeout configurável de 1 a 120 segundos.
+- Últimas 100 respostas salvas por projeto no banco local. O histórico permite
+  recuperar método e URL, mas não salva query, headers, credenciais nem corpos.
+
+As requisições partem do processo principal, sem as restrições de CORS do navegador
+e sem usar os cookies da sessão do app. URLs HTTP e HTTPS são aceitas, inclusive
+`localhost`; certificados HTTPS continuam sendo verificados. Redirecionamentos
+são exibidos como respostas: consulte `Location` e envie outra requisição ao
+destino. O corpo enviado é limitado a 2 MiB e a resposta a 5 MiB. Conteúdo
+identificado como binário ou comprimido aparece pelos seus metadados.
 
 ## Terminal e chat
 

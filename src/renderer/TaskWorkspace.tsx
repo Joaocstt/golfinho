@@ -11,6 +11,7 @@ import {
   History,
   ListChecks,
   MessageSquare,
+  PanelBottom,
   Play,
   Plus,
   Search,
@@ -69,11 +70,28 @@ const labels: Record<string, string> = {
 };
 const date = (s: string) => new Date(s).toLocaleString("pt-BR");
 const request = <T,>(r: Request) => window.golfinho.request(r) as Promise<T>;
-function savedTab(taskId: string) {
+function savedWorkspace(task: Task) {
+  const fallback = { tab: "Terminal", second: null, dock: false, dir: storedSplit().dir };
   try {
-    const value = localStorage.getItem(`golfinho.task.${taskId}.tab`);
-    return value && TABS.includes(value) ? value : "Terminal";
-  } catch { return "Terminal"; }
+    const value = localStorage.getItem(`golfinho.task.${task.id}.tab`);
+    const tab = value && TABS.includes(value) ? value : fallback.tab;
+    const layout = JSON.parse(localStorage.getItem(`golfinho.task.${task.id}.layout`) ?? "null");
+    if (layout) {
+      const second = typeof layout.second === "string" && layout.second !== tab && TABS.includes(layout.second)
+        ? layout.second : null;
+      const dir = layout.dir === "bottom" ? "bottom" as const : "right" as const;
+      const reviewTab = task.branch ? "Diff" : "Arquivos";
+      // Remove o layout da antiga bancada, salvo no mesmo formato da divisão manual.
+      if (layout.version !== 2 && dir === "right" &&
+        ((tab === "Chat" && second === reviewTab) || (tab === reviewTab && second === "Chat"))) {
+        return { ...fallback, tab };
+      }
+      return { tab, second, dock: layout.dock === true, dir };
+    }
+    return { ...fallback, tab };
+  } catch {
+    return fallback;
+  }
 }
 export const TAB_ICONS: Record<string, React.ComponentType<{ size?: number }>> = {
   Terminal: TerminalSquare,
@@ -160,7 +178,8 @@ export const TaskWorkspace = forwardRef<TaskWorkspaceHandle, Props>(function Tas
   // Posição de cada aba nesta tarefa, misturando fixas e sessões do +. Sessões não
   // sobrevivem ao reinício do app, então essa mistura também fica só na memória.
   const [placed, setPlaced] = useState<Record<string, string[]>>({});
-  const [tab, setTab] = useState(() => savedTab(task.id)),
+  const [initialLayout] = useState(() => savedWorkspace(task));
+  const [tab, setTab] = useState(initialLayout.tab),
     [review, setReview] = useState<Review | null>(null),
     [events, setEvents] = useState<TaskEvent[]>([]),
     [checks, setChecks] = useState<Check[]>([]),
@@ -168,23 +187,29 @@ export const TaskWorkspace = forwardRef<TaskWorkspaceHandle, Props>(function Tas
     [file, setFile] = useState(""),
     [command, setCommand] = useState(""),
     [dirty, setDirty] = useState(false);
-  useEffect(() => {
-    try { localStorage.setItem(`golfinho.task.${task.id}.tab`, tab); } catch { /* preferência opcional */ }
-  }, [task.id, tab]);
   // Divisão de painéis: a aba principal e a secundária dividem a área de trabalho.
-  const [secondTab, setSecondTab] = useState<string | null>(null),
-    [splitDir, setSplitDir] = useState<"right" | "bottom">(() => storedSplit().dir),
+  const [secondTab, setSecondTab] = useState<string | null>(initialLayout.second),
+    [terminalDock, setTerminalDock] = useState(initialLayout.dock),
+    [splitDir, setSplitDir] = useState(initialLayout.dir),
     [splitRatio, setSplitRatio] = useState(() => storedSplit().ratio),
     [dragTab, setDragTab] = useState<string | null>(null),
     [dropZone, setDropZone] = useState<DropZone | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const terminalDocked = terminalDock && !shown("Terminal");
   useEffect(() => {
     try {
+      localStorage.setItem(`golfinho.task.${task.id}.tab`, tab);
+      localStorage.setItem(`golfinho.task.${task.id}.layout`, JSON.stringify({
+        version: 2,
+        second: secondTab && TABS.includes(secondTab) ? secondTab : null,
+        dock: terminalDock,
+        dir: splitDir,
+      }));
       localStorage.setItem("golfinho.split", JSON.stringify({ dir: splitDir, ratio: splitRatio }));
     } catch {
       /* sem armazenamento: a divisão só não fica lembrada */
     }
-  }, [splitDir, splitRatio]);
+  }, [task.id, tab, secondTab, terminalDock, splitDir, splitRatio]);
   const loadDetails = useCallback(
     async (id: string) => {
       const epoch = ++detailEpoch.current;
@@ -240,9 +265,13 @@ export const TaskWorkspace = forwardRef<TaskWorkspaceHandle, Props>(function Tas
   useImperativeHandle(ref, () => ({
     canLeave,
     openPermission(source, approvalId) {
+      if (source === "Terminal" && terminalDocked) {
+        setPermissionFocus((value) => value + 1);
+        return;
+      }
       const open = () => {
         selectTab(source);
-        setPermissionFocus((value) => value + 1);
+        if (source === "Terminal") setPermissionFocus((value) => value + 1);
         if (approvalId) setApprovalTarget((current) => ({ id: approvalId, version: (current?.version ?? 0) + 1 }));
       };
       // Se a aba de destino já está visível, as abas apenas trocam de lado:
@@ -309,10 +338,12 @@ export const TaskWorkspace = forwardRef<TaskWorkspaceHandle, Props>(function Tas
     setDropZone(null);
   }
   function bodyStyle(): React.CSSProperties | undefined {
-    if (!secondTab) return undefined;
+    const dockRow = terminalDocked ? " minmax(0, 29%)" : "";
+    if (!secondTab && !terminalDocked) return undefined;
+    if (!secondTab) return { gridTemplateRows: `minmax(0, 1fr)${dockRow}` };
     return splitDir === "right"
-      ? { gridTemplateColumns: `${splitRatio}fr 6px ${1 - splitRatio}fr` }
-      : { gridTemplateRows: `${splitRatio}fr 6px ${1 - splitRatio}fr` };
+      ? { gridTemplateColumns: `minmax(0, ${splitRatio}fr) 6px minmax(0, ${1 - splitRatio}fr)`, gridTemplateRows: `minmax(0, 1fr)${dockRow}` }
+      : { gridTemplateRows: `minmax(0, ${splitRatio}fr) 6px minmax(0, ${1 - splitRatio}fr)${dockRow}` };
   }
   // Selecionar uma aba: se ela estava no outro painel, os dois trocam de lugar.
   function selectTab(name: string) {
@@ -357,8 +388,9 @@ export const TaskWorkspace = forwardRef<TaskWorkspaceHandle, Props>(function Tas
     const vertical = splitDir === "bottom";
     const move = (e: PointerEvent) => {
       const box = body.getBoundingClientRect();
+      const height = terminalDocked ? box.height * 0.71 : box.height;
       const share = vertical
-        ? (e.clientY - box.top) / box.height
+        ? (e.clientY - box.top) / height
         : (e.clientX - box.left) / box.width;
       setSplitRatio(Math.min(0.85, Math.max(0.15, share)));
     };
@@ -394,7 +426,7 @@ export const TaskWorkspace = forwardRef<TaskWorkspaceHandle, Props>(function Tas
       if (selectedRef.current === id) {
         setReview(result);
         setFile(result.files[0]?.path ?? "");
-        setTab("Diff");
+        if (!shown("Diff")) selectTab("Diff");
       }
     });
   }
@@ -437,7 +469,10 @@ export const TaskWorkspace = forwardRef<TaskWorkspaceHandle, Props>(function Tas
         return;
       setDirty(false);
       setFile("");
-      if (action === "finish" || task.status === "draft") setTab("Terminal");
+      if (action === "finish" || task.status === "draft") {
+        setTab("Terminal");
+        if (secondTab === "Terminal") setSecondTab(null);
+      }
       setReview(null);
     }
     return perform(() => request({ action, taskId: task.id }));
@@ -661,7 +696,8 @@ export const TaskWorkspace = forwardRef<TaskWorkspaceHandle, Props>(function Tas
                               ...all,
                               [task.id]: (all[task.id] ?? []).filter((x) => x.key !== s.key),
                             }));
-                            if (tab === key) setTab("Terminal");
+                            if (tab === key) setTab(secondTab === "Terminal" ? "Chat" : "Terminal");
+                            if (secondTab === key) setSecondTab(null);
                           })
                         }
                       >
@@ -712,6 +748,13 @@ export const TaskWorkspace = forwardRef<TaskWorkspaceHandle, Props>(function Tas
                       )}
                     </div>
                   )}
+                </div>
+                <div className="terminal-dock-controls">
+                  <button type="button" aria-label="Terminal inferior" aria-pressed={terminalDocked}
+                    disabled={shown("Terminal")} onClick={() => setTerminalDock((open) => !open)}
+                    title="Alternar terminal inferior">
+                    <PanelBottom size={15} />
+                  </button>
                 </div>
                 {tabMenu && (
                   <TabMenu
@@ -773,6 +816,7 @@ export const TaskWorkspace = forwardRef<TaskWorkspaceHandle, Props>(function Tas
               <div className="tab-body" ref={bodyRef} style={bodyStyle()}>
                 {shown("Chat") && (
                   <div className="tab-slot bare" style={place("Chat")}>
+                    {secondTab && <div className="split-pane-heading"><MessageSquare size={13} /> Chat</div>}
                     <ChatPane taskId={task.id} provider={task.provider} model={task.model ?? null} permissionMode={task.permissionMode ?? null} effort={task.effort ?? null} draft={chatDraft} onDraftChange={setChatDraft} onError={report}
                       approvalTarget={approvalTarget}
                       jumpTarget={chatJumpTarget}
@@ -792,7 +836,7 @@ export const TaskWorkspace = forwardRef<TaskWorkspaceHandle, Props>(function Tas
                         task.sessionId && task.branchCreated && ["interrupted", "cancelled", "failed"].includes(task.status)
                           ? {
                               message: "A sessão desta tarefa está parada. Retome a sessão para voltar a usar o chat.",
-                              actionLabel: "Retomar sessão",
+                              actionLabel: "Retomar sessão do agente",
                               onAction: () => void act("queue"),
                               busy,
                             }
@@ -800,8 +844,13 @@ export const TaskWorkspace = forwardRef<TaskWorkspaceHandle, Props>(function Tas
                       } />
                   </div>
                 )}
-                {shown("Terminal") && (
-                  <div className="tab-slot bare" style={place("Terminal")}>
+                {(shown("Terminal") || terminalDocked) && (
+                  <div className={"tab-slot bare" + (terminalDocked ? " terminal-dock" : "")}
+                    style={terminalDocked ? { gridColumn: "1 / -1", gridRow: secondTab && splitDir === "bottom" ? 4 : 2 } : place("Terminal")}>
+                  {terminalDocked && <div className="split-pane-heading">
+                    <Terminal size={13} /> Terminal
+                    <button type="button" aria-label="Fechar terminal inferior" onClick={() => setTerminalDock(false)}><X size={13} /></button>
+                  </div>}
                   {task.status === "draft" ? (
                     <section className="task-start-guide" aria-labelledby={`task-start-${task.id}`}>
                       <div className="task-start-content">
@@ -829,9 +878,10 @@ export const TaskWorkspace = forwardRef<TaskWorkspaceHandle, Props>(function Tas
                       active={
                         ["running", "waiting"].includes(task.status) && task.terminalReady !== false
                       }
-                      autoFocus={focused && visible}
-                      focusRequest={permissionFocus}
+                      autoFocus={focused && visible && !terminalDocked}
+                      focusRequest={focused && visible ? permissionFocus : 0}
                       onInput={(data) => onTerminalInput(task.id, data)}
+                      onOpenShell={task.branchCreated ? () => navigate(() => selectTab("Shell")) : undefined}
                       onError={report}
                     />
                   )}
@@ -872,7 +922,8 @@ export const TaskWorkspace = forwardRef<TaskWorkspaceHandle, Props>(function Tas
                   </div>
                 ))}
                 {shown("Diff") && (
-                  <div className="tab-slot" style={place("Diff")}>
+                  <div className={"tab-slot" + (secondTab ? " split-review" : "")} style={place("Diff")}>
+                  {secondTab && <div className="split-pane-heading"><GitCompare size={13} /> Alterações</div>}
                   {
                   (!review ? (
                     <div className="empty">
@@ -1029,8 +1080,19 @@ export const TaskWorkspace = forwardRef<TaskWorkspaceHandle, Props>(function Tas
                     role="separator"
                     aria-label="Divisão entre painéis"
                     aria-orientation={splitDir === "right" ? "vertical" : "horizontal"}
+                    aria-valuemin={15}
+                    aria-valuemax={85}
+                    aria-valuenow={Math.round(splitRatio * 100)}
+                    tabIndex={0}
                     style={splitDir === "right" ? { gridColumn: 2, gridRow: 1 } : { gridColumn: 1, gridRow: 2 }}
                     onPointerDown={resizeSplit}
+                    onKeyDown={(event) => {
+                      const previous = splitDir === "right" ? "ArrowLeft" : "ArrowUp";
+                      const next = splitDir === "right" ? "ArrowRight" : "ArrowDown";
+                      if (event.key !== previous && event.key !== next) return;
+                      event.preventDefault();
+                      setSplitRatio((ratio) => Math.min(0.85, Math.max(0.15, ratio + (event.key === next ? 0.05 : -0.05))));
+                    }}
                   />
                 )}
                 {secondTab && (
@@ -1137,7 +1199,7 @@ export const TaskWorkspace = forwardRef<TaskWorkspaceHandle, Props>(function Tas
                           onClick={() =>
                             navigate(() => {
                               setFile(f.path);
-                              setTab("Diff");
+                              selectTab("Diff");
                             })
                           }
                         >

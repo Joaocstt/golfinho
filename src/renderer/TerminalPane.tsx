@@ -27,6 +27,7 @@ export interface TerminalPaneProps {
   onInput?: (data: string) => void;
   provider?: string;
   status?: string;
+  onOpenShell?: () => void;
   onError: (e: unknown) => void;
 }
 interface Position {
@@ -41,10 +42,10 @@ const clamp = (size: number) => Math.max(10, Math.min(22, size));
 // A saída das CLIs é quase toda colorida. Uma paleta própria mantém negrito, erro e
 // diff legíveis sobre este fundo, em vez do vermelho/verde saturado padrão do xterm.
 export const terminalTheme = {
-  background: "#262624",
+  background: "#0d0e11",
   foreground: "#d4d1c5",
   cursor: "#d97757",
-  cursorAccent: "#262624",
+  cursorAccent: "#0d0e11",
   selectionBackground: "#4a4640",
   selectionForeground: "#f5f3ec",
   black: "#3a3834",
@@ -81,7 +82,7 @@ function initialFont() {
     return DEFAULT_FONT;
   }
 }
-export function TerminalPane({ taskId, active = false, autoFocus = true, focusRequest = 0, onInput, provider, status, onError }: TerminalPaneProps) {
+export function TerminalPane({ taskId, active = false, autoFocus = true, focusRequest = 0, onInput, provider, status, onOpenShell, onError }: TerminalPaneProps) {
   const host = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const tools = useRef<HTMLDivElement>(null);
@@ -105,6 +106,7 @@ export function TerminalPane({ taskId, active = false, autoFocus = true, focusRe
   const [hasSelection, setHasSelection] = useState(false);
   const [clipboardBusy, setClipboardBusy] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [output, setOutput] = useState<"loading" | "empty" | "ready" | "failed">("loading");
   function zoom(amount: number | "reset") {
     setFontSize((size) => (amount === "reset" ? DEFAULT_FONT : clamp(size + amount)));
   }
@@ -213,6 +215,8 @@ export function TerminalPane({ taskId, active = false, autoFocus = true, focusRe
     let alive = true;
     let replaying = true;
     let cursor = 0;
+    let hasOutput = false;
+    setOutput("loading");
     const buffer: { offset: number; data: string }[] = [];
     const saved = positions.get(taskId);
     const state = { alive: true, following: saved?.following ?? true, resize: () => {} };
@@ -231,6 +235,10 @@ export function TerminalPane({ taskId, active = false, autoFocus = true, focusRe
     };
     const write = (data: string, restore?: Position, after?: () => void) => {
       if (!alive) return;
+      if (data && !hasOutput) {
+        hasOutput = true;
+        setOutput("ready");
+      }
       const line = restore?.line ?? terminal.buffer.active.viewportY;
       const follow = restore?.following ?? state.following;
       const selection = restore?.selection ?? terminal.getSelectionPosition();
@@ -269,12 +277,14 @@ export function TerminalPane({ taskId, active = false, autoFocus = true, focusRe
           buffer.forEach(append);
           buffer.length = 0;
           replaying = false;
+          if (!hasOutput) setOutput("empty");
         });
       })
       .catch((e) => {
         if (!alive) return;
         replaying = false;
         buffer.forEach(append);
+        if (!hasOutput) setOutput("failed");
         error.current(e);
       });
     const input = terminal.onData((data) => {
@@ -343,7 +353,7 @@ export function TerminalPane({ taskId, active = false, autoFocus = true, focusRe
     }
   }, [active, taskId]);
   useEffect(() => {
-    if (focusRequest && ready.current && focusAllowed.current) terminalRef.current?.focus();
+    if (focusRequest && ready.current) terminalRef.current?.focus();
   }, [focusRequest, taskId]);
   useEffect(() => {
     const terminal = terminalRef.current;
@@ -392,7 +402,14 @@ export function TerminalPane({ taskId, active = false, autoFocus = true, focusRe
   }
   // Com a CLI pronta o cursor já indica que o terminal aceita entrada; só os estados
   // em que digitar não faz nada merecem ocupar espaço permanente na tela.
-  const flag = active ? "" : status === "running" ? "Preparando CLI" : "Somente leitura";
+  const preparing = status === "running" || status === "queued" || status === "waiting";
+  const flag = active ? "" : preparing ? "Preparando CLI" : "Somente leitura";
+  const outputStatus = {
+    loading: "Carregando a saída do terminal…",
+    empty: active || preparing ? "Aguardando saída do agente…" : "Nenhuma saída do agente registrada.",
+    failed: "Não foi possível carregar a saída do terminal.",
+    ready: "",
+  }[output];
   function dragOver(e: React.DragEvent<HTMLDivElement>) {
     if ([...e.dataTransfer.types].includes("Files")) e.preventDefault();
   }
@@ -437,6 +454,14 @@ export function TerminalPane({ taskId, active = false, autoFocus = true, focusRe
           setMenu({ x: e.clientX, y: e.clientY });
         }}
       />
+      {outputStatus && (
+        <div className="terminal-empty-state">
+          <p role="status">{outputStatus}</p>
+          {output === "empty" && !active && !preparing && onOpenShell && (
+            <button type="button" onClick={onOpenShell}>Abrir Shell</button>
+          )}
+        </div>
+      )}
       {menu && (
         <TerminalMenu
           x={menu.x}

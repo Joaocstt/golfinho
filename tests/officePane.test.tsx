@@ -277,3 +277,16 @@ it("na mesa do chefe, C abre o chat da tarefa (só o chat do Golfinho)", async (
   expect(await within(dialog).findByRole("combobox", { name: "Tarefa do chat" }, { timeout: 5000 })).toBeTruthy();
   expect(within(dialog).getByRole("option", { name: "Ajustar o login" })).toBeTruthy();
 });
+
+it("rever o tutorial pelo rodapé do painel", async () => {
+  const onReplay = vi.fn();
+  const office: OfficeState = { projectId: project.id, layout: defaultLayout(), chats: {}, thinking: [], jobs: [] };
+  (window as any).golfinho = { request: vi.fn(async () => office), subscribe: () => () => undefined };
+  render(
+    <ConfirmProvider>
+      <OfficePane projects={[project]} initialProject="" onOpenTask={vi.fn()} onReplayTutorial={onReplay} />
+    </ConfirmProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Rever o tutorial" }));
+  expect(onReplay).toHaveBeenCalled();
+});

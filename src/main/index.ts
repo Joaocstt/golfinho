@@ -460,6 +460,7 @@ else {
       });
       window.once("ready-to-show", () => window?.show());
       window.on("closed", () => {
+        service.cancelHttpRequests();
         window = null;
         app.quit();
       });
