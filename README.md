@@ -71,21 +71,30 @@ curl -fsSL https://raw.githubusercontent.com/Joaocstt/golfinho/main/scripts/inst
 ```
 
 O script baixa a versão mais recente para o seu Mac (Apple Silicon ou Intel), confere o
-sha512, instala em *Aplicativos* e abre o app. Como o download não passa pelo navegador, o
-macOS não marca o app com quarentena e não é preciso rodar `xattr`. As versões seguintes vêm
-pelo próprio Golfinho (veja abaixo).
+SHA-512, instala em *Aplicativos*, remove a quarentena do Golfinho se estiver presente e abre o app.
+
+**Instalação manual no macOS.** Se você baixou o `.dmg` da página de
+[Releases do Golfinho](https://github.com/Joaocstt/golfinho/releases), arraste o Golfinho para
+*Aplicativos*. Se o macOS bloquear a primeira abertura, execute no Terminal:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Golfinho.app
+```
+
+Depois, abra o Golfinho pela pasta *Aplicativos*. O comando remove a quarentena apenas do
+Golfinho instalado nesse caminho.
 
 **Atualizações:** o Golfinho não verifica nada sozinho. Clique no botão de download ao lado de
 *Configurações*, no topo da barra lateral: se houver versão nova, o aviso mostra *Atualizar*,
 que baixa a versão, e depois *Reiniciar e atualizar*. Funciona no Windows, no macOS, no
 AppImage e no `.deb` (este pede a senha de administrador para instalar); o snap se atualiza pela loja.
 
-Para os outros sistemas, baixe os arquivos na página de [Releases](https://github.com/Joaocstt/golfinho/releases).
+Os instaladores manuais estão na página de [Releases](https://github.com/Joaocstt/golfinho/releases).
 
 | Sistema | Arquivo | Como instalar |
 | --- | --- | --- |
 | Windows | `Golfinho Setup <versão>.exe` | Execute o instalador. Ele pode escolher outra pasta de instalação. |
-| macOS | `Golfinho-<versão>.dmg` (Apple Silicon ou Intel) | Arraste o app para *Aplicativos* (prefira o script acima). |
+| macOS | `Golfinho-<versão>.dmg` (Apple Silicon ou Intel) | Siga a instalação manual no macOS acima. |
 | Linux (qualquer distribuição) | `Golfinho-<versão>.AppImage` | `chmod +x Golfinho-<versão>.AppImage` e execute. |
 | Linux (Debian/Ubuntu) | `golfinho_<versão>_amd64.deb` | `sudo apt install ./golfinho_<versão>_amd64.deb` |
 
@@ -93,9 +102,7 @@ Para os outros sistemas, baixe os arquivos na página de [Releases](https://gith
 
 - **Windows:** o SmartScreen mostra "O Windows protegeu o computador". Clique em
   *Mais informações* e depois em *Executar mesmo assim*.
-- **macOS:** com o `.dmg` baixado pelo navegador, o Gatekeeper bloqueia o app. Use o
-  script acima ou rode `xattr -dr com.apple.quarantine /Applications/Golfinho.app` uma vez;
-  as atualizações seguintes, feitas pelo botão de atualizar do Golfinho, não precisam disso.
+- **macOS:** se o Gatekeeper bloquear o app, siga as instruções de instalação manual acima.
 - **Linux:** o AppImage precisa de FUSE. No Ubuntu 24.04 e derivados, instale com
   `sudo apt install libfuse2t64` (em versões anteriores, `libfuse2`).
 
