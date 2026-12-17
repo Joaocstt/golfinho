@@ -6,7 +6,7 @@ import { FileTypeIcon } from "./fileIcons";
 import { Badge, Button, Field, Segmented, Select, TextInput } from "./ui";
 const request = <T,>(r: Request) => window.golfinho.request(r) as Promise<T>;
 
-const PROVIDERS: Provider[] = ["codex", "claude", "antigravity"];
+const PROVIDERS: Provider[] = ["codex", "claude", "antigravity", "opencode"];
 
 // Regras do git check-ref-format que mais pegam na prática. Devolve o problema ou "" quando o
 // nome serve; o backend continua sendo quem decide.

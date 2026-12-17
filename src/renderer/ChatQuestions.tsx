@@ -17,11 +17,15 @@ function answerText(choice: Choice | undefined): string {
 // escrever e, com uma pergunta só de escolha única, o clique já responde.
 export function QuestionCard({
   questions,
+  agent = "Claude",
+  message,
   answered,
   onAnswer,
   onSkip,
 }: {
   questions: ChatQuestion[];
+  agent?: string;
+  message?: string;
   /** Respostas já dadas; null quando a pergunta foi pulada. Ausente enquanto espera. */
   answered?: Record<string, string> | null;
   onAnswer: (answers: Record<string, string>) => void;
@@ -29,11 +33,12 @@ export function QuestionCard({
 }) {
   const [choices, setChoices] = useState<Record<string, Choice>>({});
   const waiting = answered === undefined;
-  const instant = questions.length === 1 && !questions[0].multiSelect;
+  const instant = questions.length === 1 && !questions[0].multiSelect && !questions[0].id;
+  const key = (q: ChatQuestion) => q.id ?? q.question;
   const update = (q: ChatQuestion, next: Partial<Choice>) =>
-    setChoices((current) => ({ ...current, [q.question]: { ...EMPTY, ...current[q.question], ...next } }));
+    setChoices((current) => ({ ...current, [key(q)]: { ...EMPTY, ...current[key(q)], ...next } }));
   function pick(q: ChatQuestion, label: string) {
-    const current = choices[q.question]?.picked ?? [];
+    const current = choices[key(q)]?.picked ?? [];
     if (q.multiSelect) {
       update(q, { picked: current.includes(label) ? current.filter((l) => l !== label) : [...current, label] });
       return;
@@ -44,15 +49,16 @@ export function QuestionCard({
     }
     update(q, { picked: [label], other: "" });
   }
-  const answers = Object.fromEntries(questions.map((q) => [q.question, answerText(choices[q.question])]));
-  const complete = questions.every((q) => answers[q.question]);
+  const answers = Object.fromEntries(questions.map((q) => [key(q), q.id ? JSON.stringify(choices[key(q)] ?? EMPTY) : answerText(choices[key(q)])]));
+  const complete = questions.every((q) => q.required === false || answerText(choices[key(q)]));
   return (
-    <div className="chat-question" role="group" aria-label="Pergunta do Claude">
+    <div className="chat-question" role="group" aria-label={`Pergunta do ${agent}`}>
+      {message && <p className="chat-question-text">{message}</p>}
       {questions.map((q) => {
-        const choice = choices[q.question];
-        const given = answered?.[q.question];
+        const choice = choices[key(q)];
+        const given = answered?.[key(q)];
         return (
-          <div key={q.question} className="chat-question-item">
+          <div key={key(q)} className="chat-question-item">
             {q.header && <span className="chat-question-header">{q.header}</span>}
             <p className="chat-question-text">{q.question}</p>
             {waiting ? (
@@ -78,7 +84,7 @@ export function QuestionCard({
                     </button>
                   );
                 })}
-                <input
+                {q.allowCustom !== false && <input
                   className="chat-question-other"
                   placeholder="Outro… (escreva sua resposta)"
                   aria-label={`Outra resposta: ${q.question}`}
@@ -90,7 +96,7 @@ export function QuestionCard({
                       onAnswer(answers);
                     }
                   }}
-                />
+                />}
               </div>
             ) : (
               <p className="chat-question-answer">{given ? `→ ${given}` : "Sem resposta."}</p>

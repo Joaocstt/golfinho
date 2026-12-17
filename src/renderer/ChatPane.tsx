@@ -27,6 +27,7 @@ export interface ChatPaneProps {
   jumpTarget?: { seq: number; version: number };
   /** Abre outra conversa numa mensagem específica (usado na busca "Todas as conversas"). */
   onOpenConversation?: (taskId: string, seq: number) => void;
+  onOpenCodeLogin?: () => void;
   /** Controla se o atalho global Ctrl+F / Cmd+F pertence a este painel de chat. */
   active?: boolean;
   /** Chat bloqueado enquanto a sessão da tarefa não é retomada: aviso e ação no lugar do campo. */
@@ -35,14 +36,15 @@ export interface ChatPaneProps {
   onOpenFile?: (path: string) => void;
 }
 // Cada provedor tem a sua cor de destaque, para não parecer a conversa de outro.
-const LABELS: Record<string, string> = { claude: "Claude", codex: "Codex", antigravity: "Antigravity" };
+const LABELS: Record<string, string> = { claude: "Claude", codex: "Codex", antigravity: "Antigravity", opencode: "OpenCode" };
 const WELCOME_TITLES: Record<string, string> = {
   claude: "Como posso ajudar?",
   codex: "Codex",
   antigravity: "Antigravity",
+  opencode: "OpenCode",
 };
 function isProvider(value: string): value is Provider {
-  return value === "claude" || value === "codex" || value === "antigravity";
+  return value === "claude" || value === "codex" || value === "antigravity" || value === "opencode";
 }
 function AgentMark({ provider, size, busy }: { provider: string; size: number; busy?: boolean }) {
   if (provider === "claude" || !isProvider(provider)) {
@@ -56,6 +58,7 @@ function AgentMark({ provider, size, busy }: { provider: string; size: number; b
 }
 // Modelos oferecidos em cada CLI. Vazio = padrão da própria CLI.
 const MODELS: Record<string, { value: string; label: string }[]> = {
+  opencode: [{ value: "", label: "Padrão do OpenCode" }],
   claude: [
     { value: "", label: "Padrão" },
     { value: "opus", label: "Opus" },
@@ -370,7 +373,7 @@ const Blocks = memo(function Blocks({ blocks, results }: { blocks: ChatBlock[]; 
     </>
   );
 });
-export function ChatPane({ taskId, provider, model, permissionMode, effort, draft, onDraftChange, onError, approvalTarget, jumpTarget, onOpenConversation, active = true, locked, onOpenFile }: ChatPaneProps) {
+export function ChatPane({ taskId, provider, model, permissionMode, effort, draft, onDraftChange, onError, approvalTarget, jumpTarget, onOpenConversation, onOpenCodeLogin, active = true, locked, onOpenFile }: ChatPaneProps) {
   const confirm = useConfirm();
   const isCodex = provider === "codex";
   const [preview, setPreview] = useState<string | null>(null);
@@ -401,7 +404,7 @@ export function ChatPane({ taskId, provider, model, permissionMode, effort, draf
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogRefresh, setCatalogRefresh] = useState(0);
   useEffect(() => {
-    if (provider !== "claude" && provider !== "codex") {
+    if (provider !== "claude" && provider !== "codex" && provider !== "opencode") {
       setCliModels(null);
       setCatalogLoading(false);
       return;
@@ -738,7 +741,7 @@ export function ChatPane({ taskId, provider, model, permissionMode, effort, draf
   }
   async function send(override?: string) {
     const text = (override ?? draft).trim();
-    if (!text && !attachments.length) return;
+    if ((!text && !attachments.length) || (provider === "opencode" && lastStatus?.recovery)) return;
     const images = attachments;
     setSearchOpen(false);
     setPinnedSeq(null);
@@ -831,6 +834,8 @@ export function ChatPane({ taskId, provider, model, permissionMode, effort, draf
     card.querySelector<HTMLButtonElement>("button")?.focus();
     revealedApproval.current = key;
   }, [items, shown, approvalTarget]);
+  const recover = useCallback((mode: "retry" | "new") =>
+    request({ action: "chatRecover", taskId, mode }).catch(onError), [taskId, onError]);
   const messages = useMemo(
     () =>
       shownItems.map(({ seq, event }, i) => {
@@ -887,6 +892,8 @@ export function ChatPane({ taskId, provider, model, permissionMode, effort, draf
               <div key={seq} data-seq={seq} className={`chat-approval-question${matchClass}`} data-approval-id={event.id}>
                 <QuestionCard
                   questions={event.questions}
+                  agent={event.toolName === "OpenCode" ? "OpenCode" : undefined}
+                  message={event.toolName === "OpenCode" ? event.summary : undefined}
                   answered={outcome ? (outcome.answers ?? null) : undefined}
                   onAnswer={(answers) => request({ action: "chatAnswer", taskId, id: event.id, answers }).catch(onError)}
                   onSkip={() => decide(event.id, "deny")}
@@ -940,13 +947,22 @@ export function ChatPane({ taskId, provider, model, permissionMode, effort, draf
             );
           if (event.type === "status" && event.state === "error")
             return (
-              <p key={seq} data-seq={seq} className={`chat-error${matchClass}`}>
-                {event.message ?? "Algo deu errado."}
-              </p>
+              <div key={seq} data-seq={seq} className={`chat-error${matchClass}`}>
+                <span>{event.message ?? "Algo deu errado."}</span>
+                {provider === "opencode" && event === lastStatus && event.recovery && (
+                  <div className="chat-approval-actions">
+                    {event.recovery === "auth" && onOpenCodeLogin &&
+                      <button type="button" onClick={onOpenCodeLogin}>Conectar provedor</button>}
+                    <button type="button" onClick={() => void recover("retry")}>Tentar novamente</button>
+                    {event.recovery === "resume" &&
+                      <button type="button" onClick={() => void recover("new")}>Abrir nova sessão</button>}
+                  </div>
+                )}
+              </div>
             );
           return null;
       }),
-    [shownItems, resolved, results, toolIds, provider, decide, activeMatchSeq, matchSet],
+    [shownItems, resolved, results, toolIds, provider, decide, activeMatchSeq, matchSet, lastStatus, onOpenCodeLogin, recover],
   );
   return (
     <OpenFile.Provider value={setPreview}>
@@ -1221,7 +1237,7 @@ export function ChatPane({ taskId, provider, model, permissionMode, effort, draf
               <Square size={11} fill="currentColor" />
             </button>
           ) : (
-            <button type="submit" className="chat-send" aria-label="Enviar" title="Enviar (Enter)" disabled={!draft.trim() && !attachments.length}>
+            <button type="submit" className="chat-send" aria-label="Enviar" title="Enviar (Enter)" disabled={(!draft.trim() && !attachments.length) || (provider === "opencode" && Boolean(lastStatus?.recovery))}>
               <CornerDownLeft size={16} />
             </button>
           )}
@@ -1277,8 +1293,8 @@ export function ChatPane({ taskId, provider, model, permissionMode, effort, draf
                   canChangeModel
                   showEffort={provider === "claude"}
                   flat={isCodex}
-                  catalogNote={isCodex ? catalogLoading ? "Carregando modelos da conta…" : baseModels.length <= 1 ? "Catálogo indisponível. Ainda é possível usar Padrão." : undefined : undefined}
-                  refreshCatalog={isCodex && !catalogLoading ? () => setCatalogRefresh((value) => value + 1) : undefined}
+                  catalogNote={isCodex || provider === "opencode" ? catalogLoading ? "Carregando modelos…" : baseModels.length <= 1 ? "Catálogo indisponível. Ainda é possível usar Padrão." : undefined : undefined}
+                  refreshCatalog={(isCodex || provider === "opencode") && !catalogLoading ? () => setCatalogRefresh((value) => value + 1) : undefined}
                   onModel={(value) => request({ action: "setChatModel", taskId, model: value }).catch(onError)}
                   onEffort={selectEffort}
                 />

@@ -13,11 +13,12 @@ const SECTIONS: { id: Section; label: string; hint: string; icon: typeof Bot }[]
   { id: "memoria", label: "Memória", hint: "Notas e ferramentas MCP", icon: Brain },
   { id: "projetos", label: "Projetos", hint: "Setup das pastas", icon: FolderCog },
 ];
-const PROVIDERS: Provider[] = ["claude", "codex", "antigravity"];
+const PROVIDERS: Provider[] = ["claude", "codex", "antigravity", "opencode"];
 const AGENT_HINTS: Record<Provider, string> = {
   claude: "Claude Code. Comando padrão: claude",
   codex: "OpenAI Codex. Comando padrão: codex",
   antigravity: "Google Antigravity. Comando padrão: agy",
+  opencode: "OpenCode. Comando padrão: opencode",
 };
 const SECTION_KEY = "golfinho.ui.settingsSection";
 
@@ -182,7 +183,7 @@ export function SettingsPanel({
                     </div>
                     <input
                       aria-label={`Executável ${provider}`}
-                      value={draft.executables[provider]}
+                      value={draft.executables[provider] ?? provider}
                       spellCheck={false}
                       required
                       onChange={(e) =>
@@ -323,6 +324,7 @@ function normalize(s: Settings): Settings {
       codex: s.executables.codex.trim(),
       claude: s.executables.claude.trim(),
       antigravity: s.executables.antigravity.trim(),
+      opencode: s.executables.opencode?.trim() || "opencode",
     },
     setup: Object.fromEntries(
       Object.entries(s.setup)

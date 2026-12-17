@@ -5,6 +5,7 @@ import type { Logs } from "./logs";
 import { invocation } from "./agents";
 import { commandShell } from "./shellCommand";
 import { findSession } from "./sessions";
+import { createOpenCodeTerminalSession } from "./opencode";
 import { checkoutOf, requireCheckout } from "./checkout";
 import { join } from "node:path";
 import type { Provider } from "../shared/contracts";
@@ -276,7 +277,7 @@ export class Coordinator {
         this.store.update(id, { setupDone: true }, "Setup da pasta concluído.");
       }
       const settings = this.store.settings();
-      const cmd = settings.executables[t.provider];
+      const cmd = settings.executables[t.provider] ?? t.provider;
       // Um id igual ao do chat veio de uma detecção antiga e errada: começa uma sessão nova.
       const resume = t.sessionId && t.sessionId !== t.chatSessionId ? t.sessionId : null;
       // O pacote de handoff entra só numa execução nova: retomar a sessão da CLI não usa o prompt.
@@ -286,7 +287,7 @@ export class Coordinator {
       const memoryOn = settings.memory?.enabled !== false;
       // Agente dentro do WSL recebe o endereço da memória que a distro alcança.
       const inWsl = process.platform === "win32" && wslPath(e.path) !== null;
-      const mcp = memoryOn && t.provider !== "antigravity" ? (this.memory?.launch(id, inWsl) ?? null) : null;
+      const mcp = memoryOn && (t.provider === "codex" || t.provider === "claude") ? (this.memory?.launch(id, inWsl) ?? null) : null;
       const memory =
         // Sem instruções a CLI abre vazia: só as notas fariam o agente agir sem pedido.
         memoryOn && !resume && t.prompt.trim()
@@ -296,6 +297,14 @@ export class Coordinator {
       const map = folder && !resume && t.prompt.trim() ? await workspaceMap(this.git, e.path) : null;
       const prompt = withHandoff(handoff, withWorkspace(map, withMemory(memory.text, t.prompt)));
       const args = invocation(t.provider, e.path, prompt, resume, mcp).args;
+      const newOpenCodeId = t.provider === "opencode" && !resume
+        ? await createOpenCodeTerminalSession(e.path, cmd)
+        : null;
+      if (e.cancelled || this.stopping || this.active.get(id) !== e) {
+        this.release(id, e);
+        return;
+      }
+      if (newOpenCodeId) args.push("--session", newOpenCodeId);
       this.logs.append(
         id,
         `\r\n── ${t.provider} · ${t.branch || "pasta"}${resume ? " · retomando sessão" : ""} ──\r\n`,
@@ -319,6 +328,7 @@ export class Coordinator {
         return;
       }
       e.handle = handle;
+      if (newOpenCodeId) this.store.update(id, { sessionId: newOpenCodeId }, "Sessão do OpenCode registrada para retomada.");
       if (handoff) this.store.clearHandoff(id, `Resumo da troca de agente entregue a ${t.provider}.`);
       if (memory.ids.length) {
         this.store.touchMemories(memory.ids);
@@ -327,7 +337,7 @@ export class Coordinator {
       // Também redetectamos ao retomar: a CLI pode abrir um rollout novo (o Codex
       // registra `forked_from_id`), e guardar o id velho faria a próxima retomada
       // voltar à conversa anterior, perdendo tudo que foi feito nesta.
-      void this.detectSession(id, e, t.provider, started);
+      if (t.provider !== "opencode") void this.detectSession(id, e, t.provider, started);
       if (e.dimensions) handle.resize(...e.dimensions);
       if (t.timeoutMinutes) {
         e.idleMs = t.timeoutMinutes * 60_000;

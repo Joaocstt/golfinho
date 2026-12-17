@@ -23,7 +23,7 @@ const position = z.strictObject({
 });
 const activity = z.strictObject({
   project: z.string().max(200),
-  provider: z.enum(["codex", "claude", "antigravity"]).optional(),
+  provider: z.enum(["codex", "claude", "antigravity", "opencode"]).optional(),
   state: z.enum(["idle", "running", "approval", "error"]),
   files: z.boolean(),
   revision: id,

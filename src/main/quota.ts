@@ -282,10 +282,11 @@ const readers: Record<Provider, (command: string) => Promise<Omit<ProviderQuota,
   codex,
   claude,
   antigravity,
+  opencode: async () => ({ available: false, plan: "", groups: [], error: "A cota depende do provedor configurado no OpenCode." }),
 };
 export async function readQuota(provider: Provider, settings: Settings): Promise<ProviderQuota> {
   try {
-    return { provider, ...(await readers[provider](settings.executables[provider])) };
+    return { provider, ...(await readers[provider](settings.executables[provider] ?? provider)) };
   } catch (error) {
     return {
       provider,

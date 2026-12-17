@@ -6,12 +6,12 @@ import golfinhoLogo from "../../build/icon.png";
 
 export const INTRO_DURATION = 15_000;
 // Quando cada CLI aparece na busca (ms desde o início); o resultado sai 1 s depois.
-const REVEAL: Record<Provider, number> = { claude: 4000, codex: 6200, antigravity: 8400 };
+const REVEAL: Record<Exclude<Provider, "opencode">, number> = { claude: 4000, codex: 6200, antigravity: 8400 };
 const SETTLE = 1000;
 const SCAN_FROM = 3000;
 const SUMMARY_FROM = 11000;
-const ORDER: Provider[] = ["claude", "codex", "antigravity"];
-const NAMES: Record<Provider, string> = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };
+const ORDER: Exclude<Provider, "opencode">[] = ["claude", "codex", "antigravity"];
+const NAMES: Record<Exclude<Provider, "opencode">, string> = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };
 // Mensagens que passam embaixo do título, uma a cada 2,5 s.
 export const WELCOME_MESSAGES = [
   "Que bom ter você aqui.",

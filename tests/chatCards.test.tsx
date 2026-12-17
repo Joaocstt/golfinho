@@ -394,3 +394,29 @@ it("Ctrl+F e Cmd+F abrem busca na conversa atual e em todas as conversas", async
   fireEvent.click(hit);
   expect(onOpenConversation).toHaveBeenCalledWith("other-task", 42);
 });
+
+it("deixa revisar a escolha do OpenCode antes de enviar a resposta", async () => {
+  mountWith([{ type: "approval", id: "question", toolName: "OpenCode", summary: "Como seguir?",
+    canAlwaysAllow: false, questions: [{ id: "strategy", question: "Estratégia", header: "",
+      options: [{ label: "Conservadora" }, { label: "Ampla" }], multiSelect: false, allowCustom: false }],
+  }], { provider: "opencode" });
+  fireEvent.click(await screen.findByRole("radio", { name: /Conservadora/ }));
+  expect(window.golfinho.request).not.toHaveBeenCalledWith(expect.objectContaining({ action: "chatAnswer" }));
+  expect(screen.queryByRole("textbox", { name: /Outra resposta/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Responder" }));
+  expect(window.golfinho.request).toHaveBeenCalledWith({
+    action: "chatAnswer", taskId: "t", id: "question",
+    answers: { strategy: JSON.stringify({ picked: ["Conservadora"], other: "" }) },
+  });
+});
+
+it("oferece recuperação só no erro atual do OpenCode e mantém o histórico visível", async () => {
+  mountWith([
+    { type: "status", state: "error", message: "Falha anterior", recovery: "resume" },
+    { type: "user", text: "Mensagem mantida" },
+    { type: "status", state: "error", message: "Sessão indisponível", recovery: "resume" },
+  ], { provider: "opencode" });
+  fireEvent.click(await screen.findByRole("button", { name: "Abrir nova sessão" }));
+  expect(window.golfinho.request).toHaveBeenCalledWith({ action: "chatRecover", taskId: "t", mode: "new" });
+  expect(screen.getByText("Mensagem mantida")).toBeTruthy();
+});

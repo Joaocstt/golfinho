@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { globalOfficeActionSchema } from "../shared/globalOffice";
 const id = z.uuid();
-const provider = z.enum(["codex", "claude", "antigravity"]);
+const provider = z.enum(["codex", "claude", "antigravity", "opencode"]);
 // Caminho dentro da árvore da tarefa, relativo à raiz.
 const treePath = z.string().min(1).max(4096);
 const settings = z
@@ -11,6 +11,7 @@ const settings = z
         codex: z.string().trim().min(1).max(4096),
         claude: z.string().trim().min(1).max(4096),
         antigravity: z.string().trim().min(1).max(4096),
+        opencode: z.string().trim().min(1).max(4096).optional(),
       })
       .strict(),
     setup: z.record(id, z.string().trim().max(2000)),
@@ -272,6 +273,7 @@ export const requestSchema = z.discriminatedUnion("action", [
     })
     .strict(),
   z.object({ action: z.literal("chatStop"), taskId: id }).strict(),
+  z.object({ action: z.literal("chatRecover"), taskId: id, mode: z.enum(["retry", "new"]) }).strict(),
   z.object({ action: z.literal("chatReset"), taskId: id }).strict(),
   z.object({ action: z.literal("setChatModel"), taskId: id, model: z.string().min(1).max(200).nullable() }).strict(),
   z

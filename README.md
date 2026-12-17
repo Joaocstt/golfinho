@@ -3,7 +3,7 @@
 <img src="build/icon.png" alt="Logo do Golfinho" width="96" />
 
 Ambiente desktop para organizar tarefas feitas por agentes de código (Codex, Claude
-Code e Antigravity) dentro de repositórios Git. Reúne terminal interativo, chat,
+Code, Antigravity e OpenCode) dentro de repositórios Git. Reúne terminal interativo, chat,
 editor de arquivos, revisão de diff, checks, histórico e publicação de branches.
 
 As tarefas novas trabalham na pasta do projeto, na branch escolhida ou criada para
@@ -291,7 +291,7 @@ identificado como binário ou comprimido aparece pelos seus metadados.
 
 | Recurso | Terminal | Chat |
 | --- | --- | --- |
-| Agentes | Codex, Claude Code e Antigravity | Codex e Claude |
+| Agentes | Codex, Claude Code, Antigravity e OpenCode | Codex, Claude Code, Antigravity e OpenCode |
 | Interface | CLI interativa em xterm.js | Mensagens em Markdown, blocos de código e resultados de ferramentas recolhíveis |
 | Aprovações | Solicitadas pela CLI | Cartões para permitir ou negar; permissão para a sessão quando oferecida pelo agente |
 | Imagens | Colar insere o caminho local da imagem | Anexar arquivos ou colar imagens, com prévia antes do envio |
@@ -375,10 +375,16 @@ dá para buscar (a busca ignora acentos), criar, editar, fixar, arquivar e exclu
 | Codex | `codex` | CLI no Terminal; `app-server` no Chat | `workspace-write` e aprovação `on-request`. |
 | Claude Code | `claude` | CLI no Terminal; Claude Agent SDK no Chat | Terminal com `--permission-mode manual`; Chat com modo `default` e cartões para os pedidos de aprovação. |
 | Antigravity | `agy` | CLI no Terminal | Configurações de aprovação da própria CLI. |
+| OpenCode | `opencode` | CLI no Terminal e ACP no Chat | Regras do OpenCode e cartões no Chat quando a CLI pedir aprovação. |
 
 O chat do Antigravity usa `--dangerously-skip-permissions`: qualquer comando e edição é
 aprovado sem perguntar, porque esse modo não tem cartão de aprovação. Os demais agentes
 seguem as aprovações de cada CLI. Os caminhos dos executáveis podem ser ajustados na interface.
+
+Para usar o OpenCode, instale a CLI e configure um provedor com `opencode auth login`.
+Em **Configurações → Agentes**, confirme o caminho do executável. Selecione **OpenCode**
+ao criar uma tarefa ou trocar seu agente. O menu de modelos do Chat consulta a CLI na
+pasta da tarefa. O Terminal e o Chat guardam IDs próprios para retomar as conversas.
 
 ## Segurança e limites
 

@@ -35,7 +35,7 @@ const allowed: Record<Status, Status[]> = {
   cancelled: ["queued", "review"],
 };
 const defaults: Settings = {
-  executables: { codex: "codex", claude: "claude", antigravity: "agy" },
+  executables: { codex: "codex", claude: "claude", antigravity: "agy", opencode: "opencode" },
   setup: {},
   ssh: [],
 };

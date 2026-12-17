@@ -23,6 +23,7 @@ import type { ChatImage } from "./chatImages";
 import { CodexChatSession } from "./codexChat";
 import { isClaudeEffort } from "../shared/permissionModes";
 import { AntigravityChatSession } from "./antigravityChat";
+import { OpenCodeChatSession } from "./opencode";
 import { withHandoff } from "./handoff";
 import { MEMORY_SERVER, type McpEndpoint } from "./memory";
 import { SSH_SERVER, type SshApprovalRequest, type SshMcpEndpoint } from "./sshMcpTypes";
@@ -475,6 +476,7 @@ export interface ChatBackend {
   decide(id: string, behavior: "allow" | "deny", always: boolean): void;
   /** Respostas a uma pergunta de múltipla escolha (só o Claude pergunta assim). */
   answer?(id: string, answers: Record<string, string>): void;
+  recover?(mode: "retry" | "new"): boolean;
   interrupt(): void;
   stop(): void;
   // Compactação nativa, quando a CLI tem uma. Sem ela, a conversa precisa ser refeita.
@@ -569,7 +571,9 @@ export class ChatManager {
           ? new CodexChatSession(target.cwd, target.executable, emit, options)
           : target.provider === "antigravity"
             ? new AntigravityChatSession(target.cwd, target.executable, emit, options)
-            : new ChatSession(target.cwd, emit, { ...options, executable: target.executable });
+            : target.provider === "opencode"
+              ? new OpenCodeChatSession(target.cwd, target.executable, emit, options)
+              : new ChatSession(target.cwd, emit, { ...options, executable: target.executable });
       this.sessions.set(taskId, session);
     }
     session.send(text, images, withHandoff(handoff, text));
@@ -630,6 +634,14 @@ export class ChatManager {
   reset(taskId: string) {
     this.stop(taskId);
     this.storage.saveSessionId(taskId, "");
+  }
+  recover(taskId: string, mode: "retry" | "new") {
+    if (this.sessions.get(taskId)?.recover?.(mode)) return;
+    if (mode === "new") this.reset(taskId);
+    this.emitter(taskId)({ type: "status", state: "idle",
+      message: mode === "new" ? "Envie uma mensagem para iniciar a nova sessão. O histórico continua disponível."
+        : "Envie a mensagem novamente para retomar a sessão.",
+    });
   }
   async compact(taskId: string) {
     const session = this.sessions.get(taskId);

@@ -1,6 +1,6 @@
 import type { GlobalOfficeAction, GlobalOfficeFile, GlobalOfficeRoom, GlobalOfficeState } from "./globalOffice";
 import type { OfficeAgentId, OfficeDecision, OfficeLayout, OfficeState } from "./office";
-export type Provider = "codex" | "claude" | "antigravity";
+export type Provider = "codex" | "claude" | "antigravity" | "opencode";
 export type Status =
   | "draft"
   | "queued"
@@ -32,6 +32,10 @@ export interface ChatModelOption {
 }
 /** Pergunta de múltipla escolha do Claude (ferramenta AskUserQuestion). */
 export interface ChatQuestion {
+  /** Campo estruturado do ACP, independente do texto mostrado no cartão. */
+  id?: string;
+  allowCustom?: boolean;
+  required?: boolean;
   question: string;
   /** Rótulo curto, mostrado como etiqueta. */
   header: string;
@@ -142,7 +146,7 @@ export interface SshRoots {
 }
 export interface Settings {
   ssh: SshConnection[];
-  executables: Record<Provider, string>;
+  executables: Record<Exclude<Provider, "opencode">, string> & { opencode?: string };
   /** Comando de setup por projeto (id do projeto → comando). Roda na pasta nova, antes da CLI. */
   setup: Record<string, string>;
   /** Memória do projeto. Sem o campo, vale como ligada. */
@@ -333,6 +337,7 @@ export type Request =
   | { action: "chatDecide"; taskId: string; id: string; behavior: "allow" | "deny"; always?: boolean }
   | { action: "chatAnswer"; taskId: string; id: string; answers: Record<string, string> }
   | { action: "chatStop"; taskId: string }
+  | { action: "chatRecover"; taskId: string; mode: "retry" | "new" }
   | { action: "chatReset"; taskId: string }
   | { action: "setChatModel"; taskId: string; model: string | null }
   | { action: "setChatPermissionMode"; taskId: string; mode: ChatPermissionMode }
@@ -461,7 +466,7 @@ export type ChatEvent =
   | { type: "delta"; kind: "text" | "thinking"; text: string }
   | { type: "approval"; id: string; toolName: string; summary: string; canAlwaysAllow: boolean; questions?: ChatQuestion[] }
   | { type: "approval_resolved"; id: string; behavior: "allow" | "deny"; answers?: Record<string, string> }
-  | { type: "status"; state: "running" | "idle" | "error"; message?: string }
+  | { type: "status"; state: "running" | "idle" | "error"; message?: string; recovery?: "retry" | "resume" | "auth" }
   // Contexto em uso: tokens da última chamada e o tamanho da janela do modelo, quando a CLI informa.
   | { type: "context"; used: number; limit: number | null }
   // Marca no histórico em que a tarefa passou a usar outro agente. A conversa antiga fica visível.

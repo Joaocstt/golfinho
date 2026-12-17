@@ -461,8 +461,9 @@ it("configurações em abas: edita, mostra o rascunho e salva tudo junto", async
   expect(save.disabled).toBe(true);
   fireEvent.click(within(dialog).getByRole("button", { name: /Agentes/ }));
   expect(within(dialog).getByText("Instalado")).toBeTruthy();
-  expect(within(dialog).getAllByText("Não encontrado")).toHaveLength(2);
+  expect(within(dialog).getAllByText("Não encontrado")).toHaveLength(3);
   fireEvent.change(within(dialog).getByLabelText("Executável claude"), { target: { value: " /opt/claude " } });
+  fireEvent.change(within(dialog).getByLabelText("Executável opencode"), { target: { value: " /opt/opencode " } });
   fireEvent.click(within(dialog).getByRole("button", { name: /Memória/ }));
   fireEvent.click(within(dialog).getByRole("switch", { name: "Usar a memória do projeto nas tarefas" }));
   fireEvent.click(within(dialog).getByRole("button", { name: /Projetos/ }));
@@ -473,7 +474,7 @@ it("configurações em abas: edita, mostra o rascunho e salva tudo junto", async
     expect(request).toHaveBeenCalledWith({
       action: "settings",
       settings: {
-        executables: { codex: "codex", claude: "/opt/claude", antigravity: "antigravity" },
+        executables: { codex: "codex", claude: "/opt/claude", antigravity: "antigravity", opencode: "/opt/opencode" },
         setup: { p: "npm ci" },
         ssh: [],
         memory: { enabled: false },

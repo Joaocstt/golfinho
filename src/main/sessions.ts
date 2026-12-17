@@ -91,7 +91,7 @@ async function antigravity(cwd: string, _since: number, home: string, exclude: s
   }
 }
 const finders: Record<Provider, (cwd: string, since: number, home: string, exclude: string[]) => Promise<string | null>> =
-  { codex, claude, antigravity };
+  { codex, claude, antigravity, opencode: async () => null };
 export function findSession(
   provider: Provider,
   cwd: string,

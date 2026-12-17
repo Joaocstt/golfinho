@@ -22,6 +22,7 @@ import { remoteList, remoteRead, remoteRoots, remoteStat, remoteWrite, sshArgs, 
 import { sshPromptNote, type SshMcpLink } from "./sshMcpTypes";
 import type { Vault } from "./vault";
 import { logoutCli, readQuota } from "./quota";
+import { openCodeModels } from "./opencode";
 import { buildHandoff, clip, withHandoff } from "./handoff";
 import { prepareMemory, taskDigest, titleFrom, type MemoryLink } from "./memory";
 import type { Office } from "./office";
@@ -311,7 +312,7 @@ export class Service {
     return shells.open(
       taskId,
       dir,
-      settings.executables[provider],
+      info.executable,
       invocation(provider, dir, prompt ?? "").args,
     );
   }
@@ -430,7 +431,7 @@ export class Service {
         if (!where) return null;
         const executables = this.store.settings().executables;
         const names = Object.fromEntries(
-          (Object.keys(executables) as Provider[]).map((p) => [p, linuxCommand(executables[p])]),
+          (Object.keys(executables) as Provider[]).map((p) => [p, linuxCommand(executables[p] ?? p)]),
         ) as Record<Provider, string>;
         const found = await wslCommands(where.distro, Object.values(names));
         return {
@@ -831,11 +832,11 @@ export class Service {
         // O fluxo de login pede navegador e às vezes colar um código,
         // então roda num terminal de verdade em vez de por baixo dos panos.
         if (r.login) {
-          if (r.provider !== "claude" && r.provider !== "codex") throw new Error("Login indisponível para este agente.");
+          if (r.provider !== "claude" && r.provider !== "codex" && r.provider !== "opencode") throw new Error("Login indisponível para este agente.");
           const settings = this.store.settings();
           if (!agentInfo(settings).find((a) => a.provider === r.provider)?.available)
             throw new Error("A CLI não está instalada. Configure o caminho em Configurações.");
-          return shells.open("", homedir(), settings.executables[r.provider], r.provider === "codex" ? ["login"] : ["auth", "login"]);
+          return shells.open("", homedir(), settings.executables[r.provider] ?? r.provider, r.provider === "codex" ? ["login"] : ["auth", "login"]);
         }
         return this.openSession(shells, "", dir, r.provider);
       }
@@ -857,7 +858,7 @@ export class Service {
         const target = {
           provider: task.provider,
           cwd: root,
-          executable: this.store.settings().executables[task.provider],
+          executable: this.store.settings().executables[task.provider] ?? task.provider,
           model: task.model ?? null,
           permissionMode: task.permissionMode ?? null,
           effort: task.effort ?? null,
@@ -958,6 +959,10 @@ export class Service {
         this.changed();
         return null;
       }
+      case "chatRecover":
+        if (this.store.task(r.taskId).provider !== "opencode") throw new Error("Recuperação indisponível para este agente.");
+        this.requireChat().recover(r.taskId, r.mode);
+        return null;
       case "chatReset":
         this.requireChat().reset(r.taskId);
         return null;
@@ -979,6 +984,7 @@ export class Service {
         if (task.provider === "antigravity") return [];
         const { root } = await this.treeRoot(r.taskId);
         const executables = this.store.settings().executables;
+        if (task.provider === "opencode") return openCodeModels(root, executables.opencode ?? "opencode", r.refresh);
         return task.provider === "codex" ? codexModels(root, executables.codex, r.refresh) : claudeModels(root, executables.claude);
       }
       case "chatCommands": {

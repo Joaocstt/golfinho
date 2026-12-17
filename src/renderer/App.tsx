@@ -98,7 +98,7 @@ const labels: Record<string, string> = {
   failed: "Falhou",
   cancelled: "Cancelada",
 };
-const AGENT_NAMES: Record<string, string> = { codex: "Codex", claude: "Claude", antigravity: "Antigravity" };
+const AGENT_NAMES: Record<string, string> = { codex: "Codex", claude: "Claude", antigravity: "Antigravity", opencode: "OpenCode" };
 const OPEN_KEY = "golfinho.workspaces";
 const overviewGroups = [
   { id: "running", label: "Em execução", states: ["running", "waiting"], icon: Activity },
@@ -1430,6 +1430,7 @@ function Workspace() {
                   column={splitTasks.indexOf(id) === 1 ? 3 : 1} inspectorHost={inspectorHost}
                   onFocus={setSelected} onClose={closeTask} onChanged={refresh} onError={report} onDirtyChange={setDirty}
                   onTerminalInput={answeredTerminal}
+                  onOpenCodeLogin={() => navigate(() => addGeneral("Login · OpenCode", "opencode", undefined, true))}
                   onOpenConversation={(targetTaskId, seq) => {
                     openTask(targetTaskId);
                     setChatTarget({ taskId: targetTaskId, seq });
@@ -1709,7 +1710,8 @@ function Workspace() {
 // As CLIs não avisam quando o consumo muda, então o painel pergunta a cada minuto.
 // Só existe enquanto está aberto: sair da aba para a consulta.
 const USAGE_INTERVAL_MS = 60_000;
-const PROVIDER_LABEL: Record<Provider, string> = {
+type MeteredProvider = Exclude<Provider, "opencode">;
+const PROVIDER_LABEL: Record<MeteredProvider, string> = {
   codex: "Codex",
   claude: "Claude Code",
   antigravity: "Antigravity",
@@ -1721,17 +1723,17 @@ function UsageDashboard({ onLogin }: { onLogin: (provider: "codex" | "claude") =
   const [loggingOut, setLoggingOut] = useState<"codex" | "claude" | null>(null);
   const logoutInFlight = useRef(false);
   const reads = useRef({ codex: 0, claude: 0, antigravity: 0 });
-  const [usage, setUsage] = useState<Record<Provider, UsageState>>(() => ({
+  const [usage, setUsage] = useState<Record<MeteredProvider, UsageState>>(() => ({
     codex: { quota: null, busy: false, failed: false, at: null },
     claude: { quota: null, busy: false, failed: false, at: null },
     antigravity: { quota: null, busy: false, failed: false, at: null },
   }));
-  const update = (provider: Provider, patch: Partial<UsageState>) =>
+  const update = (provider: MeteredProvider, patch: Partial<UsageState>) =>
     setUsage((current) => ({ ...current, [provider]: { ...current[provider], ...patch } }));
   const load = useCallback(async () => {
     if (logoutInFlight.current) return;
     await Promise.all(
-      (Object.keys(PROVIDER_LABEL) as Provider[]).map(async (provider) => {
+      (Object.keys(PROVIDER_LABEL) as MeteredProvider[]).map(async (provider) => {
         const version = ++reads.current[provider];
         update(provider, { busy: true });
         try {
@@ -1784,7 +1786,7 @@ function UsageDashboard({ onLogin }: { onLogin: (provider: "codex" | "claude") =
       </div>
       {logoutError && <p className="error" role="alert">{logoutError}</p>}
       <div className="usage-cards">
-        {(Object.keys(PROVIDER_LABEL) as Provider[]).map((provider) => {
+        {(Object.keys(PROVIDER_LABEL) as MeteredProvider[]).map((provider) => {
           const u = usage[provider];
           const supportsLogin = provider === "codex" || provider === "claude";
           const account = u.quota?.account || (u.quota?.auth === "signedOut" ? "Sem conta conectada" :

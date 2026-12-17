@@ -19,7 +19,7 @@ const label: Record<GlobalOfficePeer["activity"]["state"], string> = {
   idle: "Livre", running: "Trabalhando", approval: "Aguardando aprovação", error: "Interrompido",
 };
 const tone = { idle: "neutro", running: "ativo", approval: "atencao", error: "erro" } as const;
-const agentName: Record<Provider, string> = { codex: "Codex", claude: "Claude Code", antigravity: "Antigravity" };
+const agentName: Record<Provider, string> = { codex: "Codex", claude: "Claude Code", antigravity: "Antigravity", opencode: "OpenCode" };
 type Listing = Extract<GlobalOfficeFile, { entries: unknown }>;
 
 function initialEndpoint() {

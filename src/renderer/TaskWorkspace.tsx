@@ -153,9 +153,10 @@ interface Props {
   onDirtyChange: (dirty: boolean) => void;
   onTerminalInput: (taskId: string, data: string) => void;
   onOpenConversation?: (taskId: string, seq: number) => void;
+  onOpenCodeLogin?: () => void;
 }
 export const TaskWorkspace = forwardRef<TaskWorkspaceHandle, Props>(function TaskWorkspace(
-  { task, snapshot, focused, visible, column, inspectorHost, onFocus, onClose, onChanged, onError: report, onDirtyChange, onTerminalInput, onOpenConversation }, ref,
+  { task, snapshot, focused, visible, column, inspectorHost, onFocus, onClose, onChanged, onError: report, onDirtyChange, onTerminalInput, onOpenConversation, onOpenCodeLogin }, ref,
 ) {
   const selected = task.id;
   const selectedRef = useRef(selected);
@@ -821,6 +822,7 @@ export const TaskWorkspace = forwardRef<TaskWorkspaceHandle, Props>(function Tas
                       approvalTarget={approvalTarget}
                       jumpTarget={chatJumpTarget}
                       onOpenConversation={onOpenConversation}
+                      onOpenCodeLogin={onOpenCodeLogin}
                       active={focused && visible}
                       onOpenFile={(path) =>
                         navigate(() => {
@@ -833,7 +835,7 @@ export const TaskWorkspace = forwardRef<TaskWorkspaceHandle, Props>(function Tas
                       locked={
                         // Sessão parada (interrompida, cancelada ou com falha) esperando ser retomada:
                         // o chat só libera depois que ela volta.
-                        task.sessionId && task.branchCreated && ["interrupted", "cancelled", "failed"].includes(task.status)
+                        task.provider !== "opencode" && task.sessionId && task.branchCreated && ["interrupted", "cancelled", "failed"].includes(task.status)
                           ? {
                               message: "A sessão desta tarefa está parada. Retome a sessão para voltar a usar o chat.",
                               actionLabel: "Retomar sessão do agente",

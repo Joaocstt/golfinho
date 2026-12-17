@@ -57,6 +57,8 @@ export function invocation(
           : ["--permission-mode", "manual", ...config, ...(prompt ? ["--", prompt] : [])],
       };
     }
+    case "opencode":
+      return { args: resume ? ["--session", resume] : prompt ? ["--prompt", prompt] : [] };
     case "antigravity":
       return {
         args: resume
@@ -104,12 +106,13 @@ export function executablePath(command: string): string | null {
   return null;
 }
 export function agentInfo(s: Settings): AgentInfo[] {
-  return (["codex", "claude", "antigravity"] as Provider[]).map((provider) => {
-    const path = executablePath(s.executables[provider]);
+  return (["codex", "claude", "antigravity", "opencode"] as const).map((provider) => {
+    const executable = s.executables[provider] ?? provider;
+    const path = executablePath(executable);
     return {
       provider,
-      label: { codex: "Codex", claude: "Claude Code", antigravity: "Antigravity" }[provider],
-      executable: s.executables[provider],
+      label: { codex: "Codex", claude: "Claude Code", antigravity: "Antigravity", opencode: "OpenCode" }[provider],
+      executable,
       available: path !== null,
       path,
     };
